@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Shield Outline / Body -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M54,18 L78,28 V52 C78,70 65,85 54,92 C43,85 30,70 30,52 V28 Z"/>
+    <!-- Inner Dark Shield Accent -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M54,23 L73,31 V52 C73,67 61,80 54,86 C47,80 35,67 35,52 V31 Z"/>
+    <!-- Security Lock / Shield Center Icon -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M54,42 C50.68,42 48,44.68 48,48 V52 H46 C44.9,52 44,52.9 44,54 V64 C44,65.1 44.9,66 46,66 H62 C63.1,66 64,65.1 64,64 V54 C64,52.9 63.1,52 62,52 H60 V48 C60,44.68 57.32,42 54,42 Z M54,45 C55.66,45 57,46.34 57,48 V52 H51 V48 C51,46.34 52.34,45 54,45 Z"/>
+</vector>
