@@ -10,6 +10,7 @@
 
 #define PIR_PIN 27
 #define BUZZER_PIN 21 // GPIO 21 for Buzzer
+#define RESET_BUTTON_PIN 0 // Built-in BOOT button on ESP32 (GPIO 0)
 
 // ============================================
 // SERVERS & STORAGE
@@ -51,24 +52,21 @@ const uint8_t MAX_CLIENTS = 8;
 bool clientAuthenticated[MAX_CLIENTS] = {false};
 
 // ============================================
-// GUARANTEED BULLETPROOF BUZZER CONTROL
+// BUZZER CONTROL (Active HIGH logic: HIGH = ON, LOW = OFF)
 // ============================================
 
 void updateBuzzer() {
-  if (manualBuzzerActive) {
-    digitalWrite(BUZZER_PIN, HIGH);
-    Serial.println("-> BUZZER PIN 21 = HIGH (MANUAL LOCK ON)");
-    return;
-  }
-
   bool motionBuzzerActive = armed && alarmTriggered && !buzzerMuted && autoBuzzerEnabled;
+  bool shouldBeOn = manualBuzzerActive || motionBuzzerActive;
 
-  if (motionBuzzerActive) {
-    digitalWrite(BUZZER_PIN, HIGH);
-    Serial.println("-> BUZZER PIN 21 = HIGH (AUTO MOTION ALARM ON)");
+  if (shouldBeOn) {
+    digitalWrite(BUZZER_PIN, HIGH); // HIGH = ON for Active HIGH module
+    tone(BUZZER_PIN, 2500);         // 2.5kHz tone for passive buzzers
+    Serial.println("-> BUZZER PIN 21 = HIGH (BUZZER ON)");
   } else {
-    digitalWrite(BUZZER_PIN, LOW);
-    Serial.println("-> BUZZER PIN 21 = LOW (OFF)");
+    noTone(BUZZER_PIN);
+    digitalWrite(BUZZER_PIN, LOW); // LOW = OFF for Active HIGH module
+    Serial.println("-> BUZZER PIN 21 = LOW (BUZZER OFF)");
   }
 }
 
@@ -142,6 +140,7 @@ void notifyMotionEnded() {
     "\"buzzer\":false}";
 
   sendAuthenticated(message);
+  Serial.println("MOTION ENDED (Alarm status updated)");
 }
 
 void handleCommand(uint8_t client, String command) {
@@ -166,22 +165,19 @@ void handleCommand(uint8_t client, String command) {
     webSocket.sendTXT(client, resp);
   } else if (command == "SILENCE") {
     buzzerMuted = true;
-    alarmTriggered = false;
+    alarmTriggered = false; // Explicit silence turns off buzzer
     manualBuzzerActive = false;
-    digitalWrite(BUZZER_PIN, LOW); // GUARANTEED OFF
     updateBuzzer();
     String resp = "{\"event\":\"buzzer_silenced\"}";
     webSocket.sendTXT(client, resp);
   } else if (command == "BUZZER_ON") {
     manualBuzzerActive = true;
-    digitalWrite(BUZZER_PIN, HIGH); // GUARANTEED HIGH (1) ON DIRECTLY
-    Serial.println("COMMAND: BUZZER_ON -> PIN 21 FORCED HIGH (1)");
+    updateBuzzer();
     String resp = "{\"event\":\"buzzer_on\"}";
     webSocket.sendTXT(client, resp);
   } else if (command == "BUZZER_OFF") {
     manualBuzzerActive = false;
-    digitalWrite(BUZZER_PIN, LOW); // GUARANTEED LOW (0) OFF DIRECTLY
-    Serial.println("COMMAND: BUZZER_OFF -> PIN 21 FORCED LOW (0)");
+    updateBuzzer();
     String resp = "{\"event\":\"buzzer_off\"}";
     webSocket.sendTXT(client, resp);
   } else if (command == "AUTO_BUZZER_ON") {
@@ -189,11 +185,13 @@ void handleCommand(uint8_t client, String command) {
     updateBuzzer();
     String resp = "{\"event\":\"auto_buzzer_on\"}";
     webSocket.sendTXT(client, resp);
+    Serial.println("AUTO BUZZER ON MOTION ENABLED");
   } else if (command == "AUTO_BUZZER_OFF") {
     autoBuzzerEnabled = false;
     updateBuzzer();
     String resp = "{\"event\":\"auto_buzzer_off\"}";
     webSocket.sendTXT(client, resp);
+    Serial.println("AUTO BUZZER ON MOTION DISABLED (MANUAL ONLY)");
   } else if (command.startsWith("ACK:")) {
     if (pending) {
       String expected = "ACK:" + bootId + ":" + String(pendingSequence);
@@ -241,7 +239,7 @@ void webSocketEvent(uint8_t client, WStype_t type, uint8_t* payload, size_t leng
 }
 
 // ============================================
-// DYNAMIC WIFI CONFIG PORTAL
+// DYNAMIC WIFI CONFIG PORTAL (AP MODE: SSID: ....., Pass: ahmadsaleh)
 // ============================================
 
 void handleRoot() {
@@ -300,6 +298,8 @@ void startConfigPortal() {
   server.on("/save", handleSave);
   server.begin();
 
+  Serial.println("AP MODE STARTED: Connect to '.....' (Pass: ahmadsaleh) and open 192.168.4.1");
+
   while (true) {
     server.handleClient();
     delay(2);
@@ -314,7 +314,10 @@ void setup() {
   Serial.begin(115200);
   pinMode(PIR_PIN, INPUT);
   pinMode(BUZZER_PIN, OUTPUT);
-  digitalWrite(BUZZER_PIN, LOW); // Start OFF (0)
+  digitalWrite(BUZZER_PIN, LOW);
+
+  // Initialize Reset / BOOT button (GPIO 0) with internal pull-up
+  pinMode(RESET_BUTTON_PIN, INPUT_PULLUP);
 
   prefs.begin("alarm", false);
   wifiSsid = prefs.getString("ssid", "");
@@ -330,6 +333,7 @@ void setup() {
   }
   loadPending();
 
+  // If no Wi-Fi saved, start configuration portal
   if (wifiSsid.length() == 0) {
     startConfigPortal();
   }
@@ -354,6 +358,29 @@ void setup() {
 }
 
 void loop() {
+  // Check if physical BOOT button (GPIO 0) is pressed and held for 3 seconds to reset Wi-Fi
+  if (digitalRead(RESET_BUTTON_PIN) == LOW) {
+    unsigned long pressStart = millis();
+    while (digitalRead(RESET_BUTTON_PIN) == LOW) {
+      delay(100);
+      if (millis() - pressStart > 3000) { // Held for 3 seconds
+        Serial.println("\n--- WIFI RESET BUTTON HELD FOR 3 SECONDS ---");
+        Serial.println("Clearing WiFi credentials and restarting in AP Mode...");
+
+        prefs.begin("alarm", false);
+        prefs.remove("ssid");
+        prefs.remove("pass");
+
+        // Give visual/audio feedback if possible
+        digitalWrite(BUZZER_PIN, HIGH);
+        delay(300);
+        digitalWrite(BUZZER_PIN, LOW);
+
+        ESP.restart();
+      }
+    }
+  }
+
   webSocket.loop();
 
   unsigned long currentMillis = millis();
@@ -370,6 +397,7 @@ void loop() {
         updateBuzzer();
         createMotionEvent();
       }
+      Serial.println("MOTION STARTED -> Pin 21 = HIGH (Alarm Ringing)");
     } else if (!detected && motionActive) {
       motionActive = false;
       notifyMotionEnded();

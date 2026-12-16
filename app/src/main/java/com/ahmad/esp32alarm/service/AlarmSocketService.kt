@@ -1,5 +1,6 @@
 package com.ahmad.esp32alarm.service
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -36,6 +37,7 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
+import androidx.core.net.toUri
 
 class AlarmSocketService : Service() {
 
@@ -50,7 +52,7 @@ class AlarmSocketService : Service() {
 
         const val CHANNEL_SERVICE = "alarm_service"
         const val CHANNEL_ALERT = "alarm_alert"
-        const val CHANNEL_SIREN = "alarm_siren"
+        const val CHANNEL_SIREN_V2 = "alarm_siren_v2"
 
         const val NOTIFICATION_ID = 1001
         const val NOTIFICATION_STATUS_ID = 1002
@@ -245,7 +247,6 @@ class AlarmSocketService : Service() {
     // ---------------- NOTIFICATION CHANNELS ----------------
 
     private fun createNotificationChannels() {
-        if (Build.VERSION.SDK_INT < 26) return
 
         val serviceChannel = NotificationChannel(
             CHANNEL_SERVICE,
@@ -262,9 +263,8 @@ class AlarmSocketService : Service() {
             enableVibration(true)
         }
 
-        // STRICTLY SILENT Notification Channel so Android System NEVER plays duplicate sound!
         val sirenChannel = NotificationChannel(
-            CHANNEL_SIREN,
+            CHANNEL_SIREN_V2,
             "إنذار السرقة الخطير (الزمور)",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
@@ -425,12 +425,20 @@ class AlarmSocketService : Service() {
         val eventId = "$bootId:$sequence"
         val prefs = getSharedPreferences("alarm_events", MODE_PRIVATE)
         val lastEvent = prefs.getString("last_event_id", "")
+        val lastTriggerTime = prefs.getLong("last_trigger_time", 0L)
 
         val currentTime = System.currentTimeMillis()
 
         if (currentTime - lastAuthTime < 3000) {
             webSocket.send("ACK:$sequence")
             Log.i(TAG, "Ignored historical motion event during initial connection grace period: $eventId")
+            return
+        }
+
+        // 5-SECOND DEBOUNCE COOLDOWN WINDOW: Ignore multiple rapid consecutive triggers
+        if (currentTime - lastTriggerTime < 5000L) {
+            webSocket.send("ACK:$sequence")
+            Log.i(TAG, "Ignored motion event within 5s debounce cooldown window: $eventId")
             return
         }
 
@@ -444,7 +452,10 @@ class AlarmSocketService : Service() {
         }
 
         if (lastEvent != eventId) {
-            prefs.edit { putString("last_event_id", eventId) }
+            prefs.edit {
+                putString("last_event_id", eventId)
+                putLong("last_trigger_time", currentTime)
+            }
 
             getSharedPreferences("service_state", MODE_PRIVATE)
                 .edit {
@@ -491,7 +502,7 @@ class AlarmSocketService : Service() {
 
             if (soundType == "CUSTOM" && !customUriStr.isNullOrBlank()) {
                 soundUri = try {
-                    val parsedUri = Uri.parse(customUriStr)
+                    val parsedUri = customUriStr.toUri()
                     contentResolver.openInputStream(parsedUri)?.close()
                     parsedUri
                 } catch (e: Exception) {
@@ -582,6 +593,7 @@ class AlarmSocketService : Service() {
 
     // ---------------- MOTION NOTIFICATION (FULL SCREEN INTENT) ----------------
 
+    @SuppressLint("FullScreenIntentPolicy")
     private fun showMotionNotification(eventId: String): Boolean {
         val manager = NotificationManagerCompat.from(this)
         if (!manager.areNotificationsEnabled()) return false
@@ -614,7 +626,7 @@ class AlarmSocketService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(this, CHANNEL_SIREN)
+        val notification = NotificationCompat.Builder(this, CHANNEL_SIREN_V2)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("🚨 تحذير أمني خطير - سرقة/حركة!")
             .setContentText("تم رصد حركة في المكان! اضغط لفتح التطبيق.")
@@ -626,8 +638,8 @@ class AlarmSocketService : Service() {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
             .setOngoing(true)
-            .setSound(null) // STRICTLY NO SYSTEM NOTIFICATION SOUND
-            .setDefaults(0) // NO DEFAULT SOUND OR VIBRATION (HANDLED BY SERVICE)
+            .setSound(null)
+            .setDefaults(0)
             .setContentIntent(fullScreenPendingIntent)
             .setFullScreenIntent(fullScreenPendingIntent, true)
             .addAction(R.drawable.ic_launcher_foreground, "إسكات الإنذار", silencePendingIntent)
