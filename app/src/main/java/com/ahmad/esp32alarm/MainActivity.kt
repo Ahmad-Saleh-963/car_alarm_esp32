@@ -393,7 +393,7 @@ fun AlarmDashboard(
         }
     }
 
-    // Ultra Fast & 100% Guaranteed Parallel Subnet & UDP Discovery Scanner
+    // Ultra Fast & 100% Guaranteed Parallel Subnet & UDP Discovery Channel
     suspend fun scanForEsp32(): String? {
         isScanning = true
         scanStatusMessage = "جاري البحث في الشبكة..."
@@ -2100,11 +2100,11 @@ fun GuideStepItem(step: String, text: String) {
 fun getLocalSubnet(): String? {
     try {
         val interfaces = NetworkInterface.getNetworkInterfaces()
-        for (intf in interfaces) {
-            val addrs = intf.inetAddresses
-            for (addr in addrs) {
-                if (!addr.isLoopbackAddress && addr is java.net.Inet4Address) {
-                    val hostAddress = addr.hostAddress
+        for (into in interfaces) {
+            val addrs = into.inetAddresses
+            for (adder in addrs) {
+                if (!adder.isLoopbackAddress && adder is java.net.Inet4Address) {
+                    val hostAddress = adder.hostAddress
                     val parts = hostAddress?.split(".")
                     if (parts != null && parts.size == 4) {
                         val subnet = "${parts[0]}.${parts[1]}.${parts[2]}"
