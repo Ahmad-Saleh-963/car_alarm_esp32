@@ -2,6 +2,7 @@ package com.ahmad.esp32alarm
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VpnKey
@@ -103,6 +105,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
@@ -120,6 +123,7 @@ import androidx.core.net.toUri
 import com.ahmad.esp32alarm.model.EspDevice
 import com.ahmad.esp32alarm.service.AlarmSocketService
 import com.ahmad.esp32alarm.storage.SecurePreferences
+import com.ahmad.esp32alarm.utils.AutoStartHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -267,6 +271,7 @@ fun AlarmDashboard(
     var isScanning by remember { mutableStateOf(false) }
     var showAddDeviceDialog by remember { mutableStateOf(false) }
     var showGuideDialog by remember { mutableStateOf(false) }
+    var showPermissionsDialog by remember { mutableStateOf(false) }
     var editingDevice by remember { mutableStateOf<EspDevice?>(null) }
 
     var currentSoundType by remember { mutableStateOf(settingsPrefs.getString("alarm_sound_type", "DEFAULT") ?: "DEFAULT") }
@@ -441,7 +446,7 @@ fun AlarmDashboard(
                 .padding(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Header with Fleet Buttons & Battery Exemption Button
+            // Header with Fleet Buttons & 24/7 Autostart Permissions Button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -486,26 +491,17 @@ fun AlarmDashboard(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // 24/7 Permanent Autostart & Execution Guarantee Button
                     Button(
-                        onClick = {
-                            try {
-                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                    data = "package:${context.packageName}".toUri()
-                                }
-                                context.startActivity(intent)
-                                addLog("تم طلب استثناء البطارية للتشغيل بالخلفية", LogType.SUCCESS)
-                            } catch (_: Exception) {
-                                addLog("تعذر فتح إعدادات البطارية تلقائياً", LogType.WARNING)
-                            }
-                        },
+                        onClick = { showPermissionsDialog = true },
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                         modifier = Modifier.height(32.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D))
                     ) {
-                        Icon(Icons.Default.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFFFCA5A5))
+                        Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFFFCA5A5))
                         Spacer(Modifier.width(2.dp))
-                        Text("البطارية", fontSize = 10.sp, color = Color.White)
+                        Text("الضمان 24/7", fontSize = 10.sp, color = Color.White)
                     }
 
                     Button(
@@ -525,7 +521,7 @@ fun AlarmDashboard(
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                         modifier = Modifier.height(32.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF111827))
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F2937))
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFF38BDF8))
                         Spacer(Modifier.width(2.dp))
@@ -1184,6 +1180,131 @@ fun AlarmDashboard(
             Spacer(Modifier.height(4.dp))
         }
 
+        // Centralized 24/7 Permanent Autostart & Execution Guarantee Permissions Dialog
+        if (showPermissionsDialog) {
+            val hasOverlay = Settings.canDrawOverlays(context)
+            val hasAutoStart = AutoStartHelper.isAutoStartSupported()
+            val hasNotification = if (Build.VERSION.SDK_INT >= 33) {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            } else true
+
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val hasFullScreenIntent = if (Build.VERSION.SDK_INT >= 34) {
+                notificationManager.canUseFullScreenIntent()
+            } else true
+
+            AlertDialog(
+                onDismissRequest = { showPermissionsDialog = false },
+                containerColor = Color(0xFF1E293B),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Security, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text("مركز إدارة الصلاحيات 24/7", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("ضمان العمل الدائم والشاشة مقفلة", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                        }
+                    }
+                },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    ) {
+                        // 1. Notification Permission
+                        PermissionStatusRow(
+                            title = "1. الإشعارات والتنبيهات 🔔",
+                            description = "مطلوبة لتلقي الإشعارات والتحذيرات الأمنية الفورية.",
+                            isGranted = hasNotification,
+                            icon = Icons.Default.NotificationsActive,
+                            iconColor = Color(0xFF38BDF8),
+                            onGrant = {
+                                if (Build.VERSION.SDK_INT >= 33) {
+                                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
+                        )
+
+                        // 2. Full Screen Alarm Intent Permission (Android 14+)
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            PermissionStatusRow(
+                                title = "2. إنذار ملء الشاشة 🚨",
+                                description = "يسمح بإطلاق الشاشة الحمراء فوراً حتى عند قفل الموبايل.",
+                                isGranted = hasFullScreenIntent,
+                                icon = Icons.Default.Warning,
+                                iconColor = Color(0xFFF87171),
+                                onGrant = {
+                                    try {
+                                        val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                                            data = "package:${context.packageName}".toUri()
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {}
+                                }
+                            )
+                        }
+
+                        // 3. OEM Auto-Start Manager
+                        if (hasAutoStart) {
+                            PermissionStatusRow(
+                                title = "3. التشغيل التلقائي (Auto-Start) 🔄",
+                                description = "منع هواتف (Xiaomi, Huawei, Oppo, Samsung) من قفل التطبيق بالخلفية.",
+                                isGranted = false, // Always offer launch
+                                icon = Icons.Default.PlayArrow,
+                                iconColor = Color(0xFF34D399),
+                                onGrant = {
+                                    AutoStartHelper.openAutoStartSettings(context)
+                                    addLog("تم فتح إعدادات التشغيل التلقائي", LogType.SUCCESS)
+                                }
+                            )
+                        }
+
+                        // 4. Ignore Battery Optimizations
+                        PermissionStatusRow(
+                            title = "4. استثناء توفير البطارية 🔋",
+                            description = "يضمن استمرار الخدمة 24/7 دون أن يوقفها موفر الطاقة.",
+                            isGranted = false,
+                            icon = Icons.Default.BatteryChargingFull,
+                            iconColor = Color(0xFFFBBF24),
+                            onGrant = {
+                                try {
+                                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                        data = "package:${context.packageName}".toUri()
+                                    }
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {}
+                            }
+                        )
+
+                        // 5. Display Over Other Apps (Overlay)
+                        PermissionStatusRow(
+                            title = "5. الظهور فوق التطبيقات 🪟",
+                            description = "يسمح بفتح نافذة التحذير فوق أي تطبيق آخر مفعل.",
+                            isGranted = hasOverlay,
+                            icon = Icons.Default.SystemUpdate,
+                            iconColor = Color(0xFFA855F7),
+                            onGrant = {
+                                try {
+                                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                                        data = "package:${context.packageName}".toUri()
+                                    }
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {}
+                            }
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { showPermissionsDialog = false },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8))
+                    ) {
+                        Text("إغلاق والعودة", color = Color.Black, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
+
         // Add Device Dialog
         if (showAddDeviceDialog) {
             var newName by remember { mutableStateOf("") }
@@ -1489,6 +1610,79 @@ fun AlarmDashboard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun PermissionStatusRow(
+    title: String,
+    description: String,
+    isGranted: Boolean,
+    icon: ImageVector,
+    iconColor: Color,
+    onGrant: () -> Unit
+) {
+    Card(
+        onClick = onGrant,
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (isGranted) Color(0xFF059669).copy(alpha = 0.5f) else Color(0xFFB91C1C).copy(alpha = 0.5f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(iconColor.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = title,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (isGranted) Color(0xFF064E3B) else Color(0xFF7F1D1D)
+                ) {
+                    Text(
+                        text = if (isGranted) "مفعلة ✅" else "منح الإذن ⚡",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isGranted) Color(0xFF34D399) else Color(0xFFFCA5A5),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            Text(
+                text = description,
+                fontSize = 10.sp,
+                color = Color(0xFF94A3B8),
+                lineHeight = 14.sp
+            )
         }
     }
 }

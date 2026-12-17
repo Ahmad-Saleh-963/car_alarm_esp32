@@ -3,6 +3,7 @@
 #include <WebServer.h>
 #include <WebSocketsServer.h>
 #include <Preferences.h>
+#include <WiFiUdp.h>
 
 // ============================================
 // HARDWARE
@@ -10,6 +11,7 @@
 
 #define PIR_PIN 27
 #define BUZZER_PIN 21 // GPIO 21 for Buzzer
+#define STATUS_LED_PIN 2 // Built-in LED on ESP32 (GPIO 2)
 #define RESET_BUTTON_PIN 0 // Built-in BOOT button on ESP32 (GPIO 0)
 
 // ============================================
@@ -19,6 +21,9 @@
 WebServer server(80);
 WebSocketsServer webSocket(81);
 Preferences prefs;
+WiFiUDP udp;
+
+const uint16_t UDP_PORT = 4210;
 
 String wifiSsid = "";
 String wifiPass = "";
@@ -44,12 +49,57 @@ uint32_t pendingSequence = 0;
 
 unsigned long lastRetry = 0;
 unsigned long lastSensorCheck = 0;
+unsigned long lastLedCheck = 0;
+unsigned long lastUdpBroadcast = 0;
 
 const unsigned long RETRY_INTERVAL = 3000;
 const unsigned long SENSOR_INTERVAL = 50;
 
 const uint8_t MAX_CLIENTS = 8;
 bool clientAuthenticated[MAX_CLIENTS] = {false};
+
+// ============================================
+// WIFI STATUS LED CONTROL (GPIO 2)
+// ============================================
+
+void updateWifiStatusLed() {
+  if (WiFi.status() == WL_CONNECTED) {
+    digitalWrite(STATUS_LED_PIN, HIGH); // Solid ON when Wi-Fi connected!
+  } else {
+    digitalWrite(STATUS_LED_PIN, LOW);  // OFF when Wi-Fi disconnected!
+  }
+}
+
+// ============================================
+// GUARANTEED UDP AUTO-DISCOVERY SERVER
+// ============================================
+
+void handleUdpDiscovery() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  // Listen for incoming discovery probe from phone
+  int packetSize = udp.parsePacket();
+  if (packetSize) {
+    char packetBuffer[255];
+    int len = udp.read(packetBuffer, 255);
+    if (len > 0) packetBuffer[len] = 0;
+
+    udp.beginPacket(udp.remoteIP(), udp.remotePort());
+    String reply = "ESP32_ALARM_DISCOVERY:" + WiFi.localIP().toString();
+    udp.print(reply);
+    udp.endPacket();
+  }
+
+  // Periodic UDP Broadcast every 2.5 seconds to 255.255.255.255
+  unsigned long now = millis();
+  if (now - lastUdpBroadcast >= 2500) {
+    lastUdpBroadcast = now;
+    udp.beginPacket(IPAddress(255, 255, 255, 255), UDP_PORT);
+    String bcast = "ESP32_ALARM_DISCOVERY:" + WiFi.localIP().toString();
+    udp.print(bcast);
+    udp.endPacket();
+  }
+}
 
 // ============================================
 // BUZZER CONTROL (Active HIGH logic: HIGH = ON, LOW = OFF)
@@ -300,9 +350,11 @@ void startConfigPortal() {
 
   Serial.println("AP MODE STARTED: Connect to '.....' (Pass: ahmadsaleh) and open 192.168.4.1");
 
+  // Fast blink status LED during Configuration Portal Mode
   while (true) {
     server.handleClient();
-    delay(2);
+    digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN)); // Blink LED
+    delay(250);
   }
 }
 
@@ -315,6 +367,10 @@ void setup() {
   pinMode(PIR_PIN, INPUT);
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, LOW);
+
+  // Initialize Built-in Status LED (GPIO 2)
+  pinMode(STATUS_LED_PIN, OUTPUT);
+  digitalWrite(STATUS_LED_PIN, LOW);
 
   // Initialize Reset / BOOT button (GPIO 0) with internal pull-up
   pinMode(RESET_BUTTON_PIN, INPUT_PULLUP);
@@ -344,6 +400,7 @@ void setup() {
 
   unsigned long startAttempt = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 15000) {
+    digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN)); // Blink LED during connection attempt
     delay(500);
     Serial.print(".");
   }
@@ -352,12 +409,21 @@ void setup() {
     startConfigPortal();
   }
 
+  // Solid ON when Wi-Fi connected!
+  updateWifiStatusLed();
+
+  udp.begin(UDP_PORT);
+
+  Serial.println("\nWiFi Connected! IP: " + WiFi.localIP().toString());
+
   webSocket.begin();
   webSocket.enableHeartbeat(2000, 3000, 2);
   webSocket.onEvent(webSocketEvent);
 }
 
 void loop() {
+  handleUdpDiscovery();
+
   // Check if physical BOOT button (GPIO 0) is pressed and held for 3 seconds to reset Wi-Fi
   if (digitalRead(RESET_BUTTON_PIN) == LOW) {
     unsigned long pressStart = millis();
@@ -371,7 +437,7 @@ void loop() {
         prefs.remove("ssid");
         prefs.remove("pass");
 
-        // Give visual/audio feedback if possible
+        digitalWrite(STATUS_LED_PIN, LOW);
         digitalWrite(BUZZER_PIN, HIGH);
         delay(300);
         digitalWrite(BUZZER_PIN, LOW);
@@ -385,6 +451,12 @@ void loop() {
 
   unsigned long currentMillis = millis();
 
+  // Periodically verify and maintain Wi-Fi Status LED state
+  if (currentMillis - lastLedCheck >= 1000) {
+    lastLedCheck = currentMillis;
+    updateWifiStatusLed();
+  }
+
   if (currentMillis - lastSensorCheck >= SENSOR_INTERVAL) {
     lastSensorCheck = currentMillis;
     bool detected = digitalRead(PIR_PIN) == HIGH;
@@ -392,7 +464,7 @@ void loop() {
     if (detected && !motionActive) {
       motionActive = true;
       if (armed) {
-        alarmTriggered = true;
+        alarmTriggered = true; // Latches permanently until explicit SILENCE or DISARM command!
         buzzerMuted = false;
         updateBuzzer();
         createMotionEvent();

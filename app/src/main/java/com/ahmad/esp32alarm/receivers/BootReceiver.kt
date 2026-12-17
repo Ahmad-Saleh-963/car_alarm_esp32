@@ -14,8 +14,17 @@ class BootReceiver : BroadcastReceiver() {
         context: Context,
         intent: Intent
     ) {
+        val currentAction = intent.action
+        Log.i("BootReceiver", "Received action: $currentAction")
 
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) {
+        val allowedActions = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON"
+        )
+
+        if (currentAction !in allowedActions) {
             return
         }
 
@@ -34,16 +43,12 @@ class BootReceiver : BroadcastReceiver() {
         }
 
         try {
-
             ContextCompat.startForegroundService(
                 context,
                 serviceIntent
             )
-
-            Log.i("BootReceiver", "Alarm service restart requested")
-
+            Log.i("BootReceiver", "Alarm service restart requested after $currentAction")
         } catch (e: Exception) {
-
             Log.e(
                 "BootReceiver",
                 "Could not restart alarm service",
