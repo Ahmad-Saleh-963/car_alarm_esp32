@@ -528,75 +528,43 @@ fun AlarmDashboard(
                         .fillMaxWidth()
                         .padding(horizontal = if (isCompact) 10.dp else 16.dp, vertical = 8.dp)
                 ) {
-                    val compactHeader = maxWidth < 360.dp
-                    if (compactHeader) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    val compactHeader = maxWidth < 400.dp
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HeaderBrand(modifier = Modifier.weight(1f), compact = compactHeader)
+
+                        IconButton(
+                            onClick = { showSettingsDialog = true },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MithaqTokens.PrimaryBlue)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                HeaderBrand(modifier = Modifier.weight(1f), compact = true)
-                                Spacer(Modifier.width(6.dp))
-                                Row(
-                                    modifier = Modifier.width(78.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    IconButton(
-                                        onClick = { showSettingsDialog = true },
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(MithaqTokens.PrimaryBlue)
-                                    ) {
-                                        Icon(Icons.Default.Settings, contentDescription = "الإعدادات", tint = MithaqTokens.White, modifier = Modifier.size(18.dp))
-                                    }
-                                    IconButton(
-                                        onClick = { showAddDeviceDialog = true },
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFFE2E8F0).copy(alpha = 0.95f))
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = "إضافة جهاز", tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(19.dp))
-                                    }
-                                }
-                            }
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = "الإعدادات",
+                                tint = MithaqTokens.White,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Box(Modifier.width(2.dp))
+
+                        IconButton(
+                            onClick = { showAddDeviceDialog = true },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFE2E8F0).copy(alpha = 0.95f))
                         ) {
-                            HeaderBrand()
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { showSettingsDialog = true },
-                                    shape = RoundedCornerShape(MithaqTokens.CornerRadiusPill),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(36.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
-                                ) {
-                                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(15.dp), tint = MithaqTokens.White)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("الإعدادات", fontSize = 12.sp, color = MithaqTokens.White, fontWeight = FontWeight.Bold)
-                                }
-                                Button(
-                                    onClick = { showAddDeviceDialog = true },
-                                    shape = RoundedCornerShape(MithaqTokens.CornerRadiusPill),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(36.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE2E8F0).copy(alpha = 0.85f))
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp), tint = MithaqTokens.PrimaryBlue)
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("إضافة", fontSize = 12.sp, color = MithaqTokens.PrimaryText, fontWeight = FontWeight.Bold)
-                                }
-                            }
+                            Icon(
+                                Icons.Default.Add,
+                                contentDescription = "إضافة جهاز",
+                                tint = MithaqTokens.PrimaryBlue,
+                                modifier = Modifier.size(21.dp)
+                            )
                         }
                     }
                 }
