@@ -28,6 +28,15 @@ class BootReceiver : BroadcastReceiver() {
             return
         }
 
+        // STRICT CHECK: Only auto-restart if the user explicitly left monitoring ACTIVE
+        val serviceStatePrefs = context.getSharedPreferences("service_state", Context.MODE_PRIVATE)
+        val isMonitoringActive = serviceStatePrefs.getBoolean("is_monitoring", false)
+
+        if (!isMonitoringActive) {
+            Log.i("BootReceiver", "Monitoring was manually stopped by user. Skipping auto-restart.")
+            return
+        }
+
         val config = SecurePreferences(context).load()
 
         if (config == null) {

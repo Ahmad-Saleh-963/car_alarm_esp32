@@ -27,11 +27,13 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -44,12 +46,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -57,15 +59,13 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AccessAlarm
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BatteryChargingFull
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -77,13 +77,10 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -92,7 +89,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -113,7 +109,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -126,6 +121,10 @@ import androidx.core.net.toUri
 import com.ahmad.esp32alarm.model.EspDevice
 import com.ahmad.esp32alarm.service.AlarmSocketService
 import com.ahmad.esp32alarm.storage.SecurePreferences
+import com.ahmad.esp32alarm.ui.components.LiquidGlassBackgroundMesh
+import com.ahmad.esp32alarm.ui.components.LiquidGlassCard
+import com.ahmad.esp32alarm.ui.theme.MithaqLiquidGlassTheme
+import com.ahmad.esp32alarm.ui.theme.MithaqTokens
 import com.ahmad.esp32alarm.utils.AutoStartHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -162,12 +161,9 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            ESP32AlarmTheme {
+            MithaqLiquidGlassTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    Surface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.background
-                    ) {
+                    LiquidGlassBackgroundMesh {
                         AlarmDashboard(
                             onStart = { host, token ->
                                 startMonitoring(host, token)
@@ -198,6 +194,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startMonitoring(host: String, token: String) {
+        getSharedPreferences("service_state", MODE_PRIVATE).edit {
+            putBoolean("is_monitoring", true)
+        }
         val intent = Intent(this, AlarmSocketService::class.java).apply {
             action = AlarmSocketService.ACTION_START
             putExtra(AlarmSocketService.EXTRA_HOST, host)
@@ -207,6 +206,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopMonitoring() {
+        getSharedPreferences("service_state", MODE_PRIVATE).edit {
+            putBoolean("is_monitoring", false)
+            putBoolean("is_connected", false)
+            putBoolean("is_authenticated", false)
+            putString("status", "المراقبة متوقفة")
+        }
         val intent = Intent(this, AlarmSocketService::class.java).apply {
             action = AlarmSocketService.ACTION_STOP
         }
@@ -220,27 +225,6 @@ class MainActivity : ComponentActivity() {
         }
         startService(intent)
     }
-}
-
-@Composable
-fun ESP32AlarmTheme(content: @Composable () -> Unit) {
-    val modernDarkScheme = darkColorScheme(
-        primary = Color(0xFF38BDF8),
-        secondary = Color(0xFF34D399),
-        tertiary = Color(0xFFFBBF24),
-        background = Color(0xFF0B0F19),
-        surface = Color(0xFF111827),
-        surfaceVariant = Color(0xFF1F2937),
-        onPrimary = Color.White,
-        onBackground = Color(0xFFF9FAFB),
-        onSurface = Color(0xFFF9FAFB),
-        error = Color(0xFFF87171)
-    )
-
-    MaterialTheme(
-        colorScheme = modernDarkScheme,
-        content = content
-    )
 }
 
 enum class LogType {
@@ -263,25 +247,51 @@ fun AlarmDashboard(
 ) {
     val context = LocalContext.current
     val securePrefs = remember { SecurePreferences(context) }
-    val prefs = remember { context.getSharedPreferences("service_state", Context.MODE_PRIVATE) }
-    val settingsPrefs = remember { context.getSharedPreferences("alarm_settings", Context.MODE_PRIVATE) }
+    val serviceStatePrefs = remember { context.getSharedPreferences("service_state", Context.MODE_PRIVATE) }
     val coroutineScope = rememberCoroutineScope()
 
-    var devices by remember { mutableStateOf(securePrefs.loadDevices()) }
+    var devices by remember {
+        mutableStateOf(
+            securePrefs.loadDevices().let { loaded ->
+                if (loaded.isEmpty()) {
+                    val defaultDev = EspDevice(name = "جهاز رئيسي", host = "192.168.1.50", token = "ahmadsaleh")
+                    securePrefs.saveDevices(listOf(defaultDev))
+                    listOf(defaultDev)
+                } else loaded
+            }
+        )
+    }
     var selectedDevice by remember { mutableStateOf(devices.firstOrNull()) }
 
-    var hostInput by remember { mutableStateOf(selectedDevice?.host ?: "") }
-    var tokenInput by remember { mutableStateOf(selectedDevice?.token ?: "") }
+    // PER-DEVICE PREFERENCES SCOPING
+    val deviceKey = selectedDevice?.id ?: "default_device"
+    val devicePrefs = remember(deviceKey) { context.getSharedPreferences("settings_$deviceKey", Context.MODE_PRIVATE) }
+
+    var hostInput by remember { mutableStateOf(selectedDevice?.host ?: "192.168.1.50") }
+    var tokenInput by remember { mutableStateOf(selectedDevice?.token ?: "ahmadsaleh") }
     var passwordVisible by remember { mutableStateOf(false) }
     var isScanning by remember { mutableStateOf(false) }
     var showAddDeviceDialog by remember { mutableStateOf(false) }
     var showGuideDialog by remember { mutableStateOf(false) }
-    var showPermissionsDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     var editingDevice by remember { mutableStateOf<EspDevice?>(null) }
 
-    var currentSoundType by remember { mutableStateOf(settingsPrefs.getString("alarm_sound_type", "DEFAULT") ?: "DEFAULT") }
-    var customSoundName by remember { mutableStateOf(settingsPrefs.getString("alarm_custom_name", "غير محدد") ?: "غير محدد") }
-    var autoBuzzerState by remember { mutableStateOf(settingsPrefs.getBoolean("auto_buzzer", true)) }
+    var currentSoundType by remember { mutableStateOf(devicePrefs.getString("alarm_sound_type", "DEFAULT") ?: "DEFAULT") }
+    var customSoundName by remember { mutableStateOf(devicePrefs.getString("alarm_custom_name", "غير محدد") ?: "غير محدد") }
+    var autoBuzzerState by remember { mutableStateOf(devicePrefs.getBoolean("auto_buzzer", true)) }
+    var showLogsState by remember { mutableStateOf(devicePrefs.getBoolean("show_activity_logs", true)) }
+
+    // Synchronize UI when switching devices
+    LaunchedEffect(deviceKey) {
+        currentSoundType = devicePrefs.getString("alarm_sound_type", "DEFAULT") ?: "DEFAULT"
+        customSoundName = devicePrefs.getString("alarm_custom_name", "غير محدد") ?: "غير محدد"
+        autoBuzzerState = devicePrefs.getBoolean("auto_buzzer", true)
+        showLogsState = devicePrefs.getBoolean("show_activity_logs", true)
+        selectedDevice?.let {
+            hostInput = it.host
+            tokenInput = it.token
+        }
+    }
 
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -289,7 +299,7 @@ fun AlarmDashboard(
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {}
 
-            settingsPrefs.edit {
+            devicePrefs.edit {
                 putString("alarm_sound_type", "CUSTOM")
                     .putString("alarm_custom_uri", uri.toString())
                     .putString("alarm_custom_name", uri.lastPathSegment ?: "ملف صوتي مخصص")
@@ -300,16 +310,30 @@ fun AlarmDashboard(
         }
     }
 
-    var monitoring by remember { mutableStateOf(prefs.getBoolean("is_monitoring", false)) }
-    var isConnected by remember { mutableStateOf(prefs.getBoolean("is_connected", false)) }
-    var isAuthenticated by remember { mutableStateOf(prefs.getBoolean("is_authenticated", false)) }
-    var serviceStatus by remember { mutableStateOf(prefs.getString("status", "المراقبة غير مفعلة") ?: "المراقبة غير مفعلة") }
+    var monitoring by remember { mutableStateOf(serviceStatePrefs.getBoolean("is_monitoring", false)) }
+    var isConnected by remember { mutableStateOf(serviceStatePrefs.getBoolean("is_connected", false)) }
+    var isAuthenticated by remember { mutableStateOf(serviceStatePrefs.getBoolean("is_authenticated", false)) }
+    var serviceStatus by remember { mutableStateOf(serviceStatePrefs.getString("status", "المراقبة متوقفة") ?: "المراقبة متوقفة") }
     var activityLogs by remember { mutableStateOf(listOf<LogEntry>()) }
-    var showEmergencyAlert by remember { mutableStateOf(prefs.getBoolean("motion_alert_active", false)) }
+    var showEmergencyAlert by remember { mutableStateOf(serviceStatePrefs.getBoolean("motion_alert_active", false)) }
+    var isArmed by remember { mutableStateOf(serviceStatePrefs.getBoolean("is_armed", false)) }
 
     fun addLog(message: String, type: LogType = LogType.INFO) {
         val timestamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         activityLogs = (listOf(LogEntry(timestamp, message, type)) + activityLogs).take(5)
+    }
+
+    fun setArmedState(targetArmed: Boolean) {
+        if (!monitoring || !isAuthenticated) return
+        isArmed = targetArmed
+        serviceStatePrefs.edit().putBoolean("is_armed", targetArmed).apply()
+        if (targetArmed) {
+            onCommand("ARM")
+            addLog("تفعيل الحماية (ARM)", LogType.SUCCESS)
+        } else {
+            onCommand("DISARM")
+            addLog("تعطيل الحماية (DISARM)", LogType.WARNING)
+        }
     }
 
     // INSTANT REAL-TIME BROADCAST RECEIVER (0ms LATENCY)
@@ -341,16 +365,18 @@ fun AlarmDashboard(
     LaunchedEffect(Unit) {
         var lastStatus = ""
         while (true) {
-            val currentStatus = prefs.getString("status", "جاري الاتصال...") ?: "جاري الاتصال..."
-            val isRunning = prefs.getBoolean("is_monitoring", false)
-            val connected = prefs.getBoolean("is_connected", false)
-            val auth = prefs.getBoolean("is_authenticated", false)
-            val motionActive = prefs.getBoolean("motion_alert_active", false)
+            val isRunning = serviceStatePrefs.getBoolean("is_monitoring", false)
+            val currentStatus = serviceStatePrefs.getString("status", if (isRunning) "جاري الاتصال..." else "المراقبة متوقفة") ?: "المراقبة متوقفة"
+            val connected = serviceStatePrefs.getBoolean("is_connected", false)
+            val auth = serviceStatePrefs.getBoolean("is_authenticated", false)
+            val motionActive = serviceStatePrefs.getBoolean("motion_alert_active", false)
+            val armedState = serviceStatePrefs.getBoolean("is_armed", false)
 
             if (monitoring != isRunning) monitoring = isRunning
             if (isConnected != connected) isConnected = connected
             if (isAuthenticated != auth) isAuthenticated = auth
             if (showEmergencyAlert != motionActive) showEmergencyAlert = motionActive
+            if (isArmed != armedState) isArmed = armedState
 
             if (currentStatus != lastStatus) {
                 serviceStatus = currentStatus
@@ -398,7 +424,7 @@ fun AlarmDashboard(
 
             if (discoveredIp != null) return@withContext discoveredIp
 
-            // 2. Parallel Fast Coroutine Subnet Scan across all 254 IPs (0ms - 1200ms max)
+            // 2. Parallel Fast Coroutine Subnet Scan across all 254 IPs
             val subnet = getLocalSubnet() ?: "192.168.1"
             val jobs = (1..254).map { i ->
                 async(Dispatchers.IO) {
@@ -428,9 +454,27 @@ fun AlarmDashboard(
 
     fun startService() {
         if (hostInput.isBlank() || tokenInput.isBlank()) return
-        onStart(hostInput.trim(), tokenInput)
+        devicePrefs.edit { putBoolean("is_monitoring", true) }
+        serviceStatePrefs.edit { putBoolean("is_monitoring", true) }
+        onStart(hostInput.trim(), tokenInput.trim())
         monitoring = true
         addLog("بدء المراقبة للـ ESP32: $hostInput", LogType.INFO)
+    }
+
+    fun stopServiceManually() {
+        devicePrefs.edit { putBoolean("is_monitoring", false) }
+        serviceStatePrefs.edit {
+            putBoolean("is_monitoring", false)
+            putBoolean("is_connected", false)
+            putBoolean("is_authenticated", false)
+            putString("status", "المراقبة متوقفة")
+        }
+        onStop()
+        monitoring = false
+        isConnected = false
+        isAuthenticated = false
+        serviceStatus = "المراقبة متوقفة"
+        addLog("تم إيقاف المراقبة يدوياً", LogType.WARNING)
     }
 
     val notificationPermission = rememberLauncherForActivityResult(
@@ -441,11 +485,11 @@ fun AlarmDashboard(
 
     val statusColor by animateColorAsState(
         targetValue = when {
-            !monitoring -> Color(0xFF64748B)
-            isAuthenticated -> Color(0xFF34D399) // Connected & Authenticated (Emerald)
-            isConnected -> Color(0xFF38BDF8)     // Connected (Cyan)
-            serviceStatus.contains("حركة") -> Color(0xFFF87171)
-            else -> Color(0xFFFBBF24)
+            !monitoring -> MithaqTokens.SecondaryText
+            isAuthenticated -> MithaqTokens.Success
+            isConnected -> MithaqTokens.PrimaryBlue
+            serviceStatus.contains("حركة") -> MithaqTokens.Error
+            else -> MithaqTokens.Warning
         },
         label = "statusColor"
     )
@@ -454,153 +498,138 @@ fun AlarmDashboard(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .navigationBarsPadding()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .widthIn(max = 720.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(8.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Header with Fleet Buttons & 24/7 Autostart Permissions Button
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            // Liquid Glass Header Pill Bar
+            LiquidGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                customBorderColor = MithaqTokens.PrimaryBlue.copy(alpha = 0.4f),
+                shape = RoundedCornerShape(MithaqTokens.CornerRadiusPill),
+                elevation = MithaqTokens.ElevationLow
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(Color(0xFF38BDF8), Color(0xFF0284C7))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.Security,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            "نظام الحماية الذكي",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                        Text(
-                            "REAL-TIME ESP32 HUB",
-                            fontSize = 8.sp,
-                            color = Color(0xFF94A3B8),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // 24/7 Permanent Autostart & Execution Guarantee Button
-                    Button(
-                        onClick = { showPermissionsDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.height(32.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D))
-                    ) {
-                        Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFFFCA5A5))
-                        Spacer(Modifier.width(2.dp))
-                        Text("الضمان 24/7", fontSize = 10.sp, color = Color.White)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(MithaqTokens.PrimaryBlue, MithaqTokens.SecondaryBlue)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Security,
+                                contentDescription = null,
+                                tint = MithaqTokens.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                "نظام الحماية الذكي",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MithaqTokens.PrimaryText
+                            )
+                            Text(
+                                "ESP32 SECURITY HUB",
+                                fontSize = 9.sp,
+                                color = MithaqTokens.PrimaryBlue,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
-                    Button(
-                        onClick = { showGuideDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.height(32.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
-                    ) {
-                        Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFF38BDF8))
-                        Spacer(Modifier.width(2.dp))
-                        Text("الواي فاي", fontSize = 10.sp, color = Color.White)
-                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Settings Action Button
+                        Button(
+                            onClick = { showSettingsDialog = true },
+                            shape = RoundedCornerShape(MithaqTokens.CornerRadiusPill),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(15.dp), tint = MithaqTokens.White)
+                            Spacer(Modifier.width(4.dp))
+                            Text("الإعدادات", fontSize = 12.sp, color = MithaqTokens.White, fontWeight = FontWeight.Bold)
+                        }
 
-                    Button(
-                        onClick = { showAddDeviceDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.height(32.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F2937))
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFF38BDF8))
-                        Spacer(Modifier.width(2.dp))
-                        Text("إضافة", fontSize = 10.sp, color = Color.White)
+                        // Add Device Button
+                        Button(
+                            onClick = { showAddDeviceDialog = true },
+                            shape = RoundedCornerShape(MithaqTokens.CornerRadiusPill),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE2E8F0).copy(alpha = 0.85f))
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp), tint = MithaqTokens.PrimaryBlue)
+                            Spacer(Modifier.width(3.dp))
+                            Text("إضافة", fontSize = 12.sp, color = MithaqTokens.PrimaryText, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
 
-            // Fleet Devices Horizontal Selector Strip
+            // Fleet Devices Selector Strip
             if (devices.isNotEmpty()) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(10.dp))
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(devices) { dev ->
                         val isSelected = selectedDevice?.id == dev.id
-                        Surface(
-                            modifier = Modifier
-                                .height(44.dp)
-                                .combinedClickable(
-                                    onClick = {
-                                        selectedDevice = dev
-                                        hostInput = dev.host
-                                        tokenInput = dev.token
-                                    },
-                                    onLongClick = {
-                                        editingDevice = dev
-                                    }
-                                ),
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) Color(0xFF38BDF8).copy(alpha = 0.2f) else Color(0xFF111827),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (isSelected) Color(0xFF38BDF8) else Color(0xFF1F2937)
-                            )
+                        LiquidGlassCard(
+                            onClick = {
+                                selectedDevice = dev
+                                hostInput = dev.host
+                                tokenInput = dev.token
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            customBorderColor = if (isSelected) MithaqTokens.PrimaryBlue else null,
+                            elevation = if (isSelected) MithaqTokens.ElevationLow else 0.dp
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
+                                        .size(9.dp)
                                         .clip(CircleShape)
-                                        .background(if (isSelected && isAuthenticated) Color(0xFF34D399) else Color(
-                                            0xFF64748B
-                                        )
-                                        )
+                                        .background(if (isSelected && isAuthenticated) MithaqTokens.Success else MithaqTokens.MutedText)
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(8.dp))
                                 Column {
                                     Text(
                                         dev.name,
-                                        fontSize = 12.sp,
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) Color.White else Color(0xFF94A3B8)
+                                        color = if (isSelected) MithaqTokens.PrimaryText else MithaqTokens.SecondaryText
                                     )
                                     Text(
                                         dev.host,
-                                        fontSize = 9.sp,
-                                        color = Color(0xFF64748B)
+                                        fontSize = 10.sp,
+                                        color = MithaqTokens.SecondaryText
                                     )
                                 }
                             }
@@ -609,300 +638,285 @@ fun AlarmDashboard(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Hero Status Card (Real-Time Zero Latency Status)
+            // Hero Status Card (Real-Time Connection Status)
             HeroStatusCard(
                 monitoring = monitoring,
                 serviceStatus = serviceStatus,
                 statusColor = statusColor
             )
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Alarm Sound Selection & Custom Tone Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1F2937))
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("نغمة الإنذار والزمور", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
-                        }
-                        Text(
-                            text = when (currentSoundType) {
-                                "DEFAULT" -> "الافتراضي"
-                                "POLICE" -> "صفارة شرطة"
-                                "CUSTOM" -> "مخصص"
-                                else -> "الافتراضي"
-                            },
-                            fontSize = 10.sp,
-                            color = Color(0xFF34D399),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+            // =========================================================================
+            // STUNNING DYNAMIC SECURITY TOGGLE & STATUS REFRESH (Responsive)
+            // =========================================================================
+            val toggleColor by animateColorAsState(
+                targetValue = if (isArmed) MithaqTokens.Success else MithaqTokens.Warning,
+                animationSpec = tween(MithaqTokens.AnimDurationNormal),
+                label = "toggleColor"
+            )
+            val toggleTitle = if (isArmed) "الحماية مفعلة ونشطة" else "الحماية معطلة"
+            val toggleSubtitle = if (isArmed) "اضغط للتبديل (مؤمن بالكامل)" else "اضغط لتفعيل الحماية الآن"
+            val toggleIcon = if (isArmed) Icons.Default.Shield else Icons.Default.LockOpen
 
-                    Spacer(Modifier.height(8.dp))
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val isWideScreen = maxWidth >= 560.dp
 
+                if (isWideScreen) {
+                    // Wide / Tablet Screen Layout: Side-by-Side Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Button(
+                        // Dynamic Security Toggle Card (Side A)
+                        LiquidGlassCard(
                             onClick = {
-                                settingsPrefs.edit {putString("alarm_sound_type", "DEFAULT")}
-                                currentSoundType = "DEFAULT"
-                                addLog("تم اختيار نغمة الإنذار الافتراضية", LogType.SUCCESS)
+                                if (monitoring && isAuthenticated) {
+                                    setArmedState(!isArmed)
+                                }
                             },
-                            modifier = Modifier.weight(1f).height(34.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (currentSoundType == "DEFAULT") Color(0xFF38BDF8) else Color(0xFF1F2937)
-                            )
-                        ) {
-                            Text("الافتراضي", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (currentSoundType == "DEFAULT") Color.Black else Color.White)
-                        }
-
-                        Button(
-                            onClick = {
-                                settingsPrefs.edit {putString("alarm_sound_type", "POLICE")}
-                                currentSoundType = "POLICE"
-                                addLog("تم اختيار صفارة الشرطة", LogType.SUCCESS)
-                            },
-                            modifier = Modifier.weight(1f).height(34.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (currentSoundType == "POLICE") Color(0xFF38BDF8) else Color(0xFF1F2937)
-                            )
-                        ) {
-                            Text("صفارة شرطة", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (currentSoundType == "POLICE") Color.Black else Color.White)
-                        }
-
-                        Button(
-                            onClick = {
-                                audioPicker.launch("audio/*")
-                            },
-                            modifier = Modifier.weight(1f).height(34.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (currentSoundType == "CUSTOM") Color(0xFF38BDF8) else Color(0xFF1F2937)
-                            )
-                        ) {
-                            Text("ملف صوتي", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (currentSoundType == "CUSTOM") Color.Black else Color.White)
-                        }
-                    }
-
-                    if (currentSoundType == "CUSTOM") {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "الملف: $customSoundName (مع حماية ضد الحذف التلقائي)",
-                            fontSize = 9.sp,
-                            color = Color(0xFF94A3B8)
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            // Auto Buzzer on Motion Toggle Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1F2937))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
+                            enabled = monitoring && isAuthenticated,
+                            shape = RoundedCornerShape(20.dp),
+                            customBorderColor = toggleColor,
                             modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF38BDF8).copy(alpha = 0.15f)),
-                            contentAlignment = Alignment.Center
+                                .weight(1.3f)
+                                .height(64.dp)
                         ) {
-                            Icon(
-                                Icons.Default.NotificationsActive,
-                                contentDescription = null,
-                                tint = Color(0xFF38BDF8),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                "الزمور التلقائي عند الحركة",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = Color.White
-                            )
-                            Text(
-                                if (autoBuzzerState) "يعمل تلقائياً عند الحركة ويسكت مع إيقاف الإنذار" else "يدوي فقط (معطل تلقائياً)",
-                                fontSize = 9.sp,
-                                color = Color(0xFF94A3B8)
-                            )
-                        }
-                    }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(toggleColor.copy(alpha = 0.18f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = toggleIcon,
+                                            contentDescription = null,
+                                            tint = toggleColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
 
-                    Switch(
-                        checked = autoBuzzerState,
-                        onCheckedChange = { enabled ->
-                            autoBuzzerState = enabled
-                            settingsPrefs.edit { putBoolean("auto_buzzer", enabled) }
-                            if (enabled) {
-                                onCommand("AUTO_BUZZER_ON")
-                                addLog("تم تفعيل الزمور التلقائي عند الحركة", LogType.SUCCESS)
-                            } else {
-                                onCommand("AUTO_BUZZER_OFF")
-                                addLog("تم تعطيل الزمور التلقائي (يدوي فقط)", LogType.WARNING)
+                                    Spacer(Modifier.width(10.dp))
+
+                                    Column {
+                                        Text(
+                                            text = toggleTitle,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (monitoring && isAuthenticated) MithaqTokens.PrimaryText else MithaqTokens.SecondaryText
+                                        )
+                                        Text(
+                                            text = toggleSubtitle,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MithaqTokens.SecondaryText
+                                        )
+                                    }
+                                }
+
+                                Switch(
+                                    checked = isArmed,
+                                    onCheckedChange = { checked ->
+                                        setArmedState(checked)
+                                    },
+                                    enabled = monitoring && isAuthenticated,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = MithaqTokens.White,
+                                        checkedTrackColor = MithaqTokens.Success,
+                                        uncheckedThumbColor = MithaqTokens.White,
+                                        uncheckedTrackColor = MithaqTokens.MutedText
+                                    )
+                                )
                             }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = Color(0xFF34D399),
-                            uncheckedThumbColor = Color.Gray,
-                            uncheckedTrackColor = Color(0xFF374151)
+                        }
+
+                        // Status Refresh Card (Side B)
+                        ModernGridCard(
+                            title = "تحديث الحالة",
+                            subtitle = "STATUS",
+                            icon = Icons.Default.Refresh,
+                            color = MithaqTokens.PrimaryBlue,
+                            enabled = monitoring && isAuthenticated,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(64.dp),
+                            onClick = {
+                                onCommand("STATUS")
+                                addLog("تحديث الحالة", LogType.INFO)
+                            }
                         )
-                    )
+                    }
+                } else {
+                    // Small / Phone Screen Layout: Stacked Vertically
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Dynamic Security Toggle Card
+                        LiquidGlassCard(
+                            onClick = {
+                                if (monitoring && isAuthenticated) {
+                                    setArmedState(!isArmed)
+                                }
+                            },
+                            enabled = monitoring && isAuthenticated,
+                            shape = RoundedCornerShape(20.dp),
+                            customBorderColor = toggleColor,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(68.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(toggleColor.copy(alpha = 0.18f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = toggleIcon,
+                                            contentDescription = null,
+                                            tint = toggleColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+
+                                    Spacer(Modifier.width(14.dp))
+
+                                    Column {
+                                        Text(
+                                            text = toggleTitle,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (monitoring && isAuthenticated) MithaqTokens.PrimaryText else MithaqTokens.SecondaryText
+                                        )
+                                        Spacer(Modifier.height(1.dp))
+                                        Text(
+                                            text = toggleSubtitle,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MithaqTokens.SecondaryText
+                                        )
+                                    }
+                                }
+
+                                Switch(
+                                    checked = isArmed,
+                                    onCheckedChange = { checked ->
+                                        setArmedState(checked)
+                                    },
+                                    enabled = monitoring && isAuthenticated,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = MithaqTokens.White,
+                                        checkedTrackColor = MithaqTokens.Success,
+                                        uncheckedThumbColor = MithaqTokens.White,
+                                        uncheckedTrackColor = MithaqTokens.MutedText
+                                    )
+                                )
+                            }
+                        }
+
+                        // Status Refresh Card
+                        ModernGridCard(
+                            title = "تحديث الحالة",
+                            subtitle = "STATUS",
+                            icon = Icons.Default.Refresh,
+                            color = MithaqTokens.PrimaryBlue,
+                            enabled = monitoring && isAuthenticated,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                onCommand("STATUS")
+                                addLog("تحديث الحالة", LogType.INFO)
+                            }
+                        )
+                    }
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Real-Time Control Grid (Arm / Disarm)
-            Row(
+            // Manual Buzzer Control Card (Pin 21 Instant Trigger)
+            LiquidGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ModernGridCard(
-                    title = "تفعيل الحماية",
-                    subtitle = "ARM",
-                    icon = Icons.Default.Shield,
-                    color = Color(0xFF34D399),
-                    enabled = monitoring && isAuthenticated,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onCommand("ARM")
-                        addLog("تفعيل الحماية (ARM)", LogType.SUCCESS)
-                    }
-                )
-
-                ModernGridCard(
-                    title = "تعطيل الحماية",
-                    subtitle = "DISARM",
-                    icon = Icons.Default.LockOpen,
-                    color = Color(0xFFFBBF24),
-                    enabled = monitoring && isAuthenticated,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onCommand("DISARM")
-                        addLog("تعطيل الحماية (DISARM)", LogType.WARNING)
-                    }
-                )
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            // Real-Time Control Grid (Silence / Status)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ModernGridCard(
-                    title = "إسكات الزمور",
-                    subtitle = "SILENCE",
-                    icon = Icons.AutoMirrored.Filled.VolumeOff,
-                    color = Color(0xFFF87171),
-                    enabled = monitoring && isAuthenticated,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onCommand("SILENCE")
-                        addLog("إسكات الزمور", LogType.WARNING)
-                    }
-                )
-
-                ModernGridCard(
-                    title = "تحديث الحالة",
-                    subtitle = "STATUS",
-                    icon = Icons.Default.Refresh,
-                    color = Color(0xFF38BDF8),
-                    enabled = monitoring && isAuthenticated,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onCommand("STATUS")
-                        addLog("تحديث الحالة", LogType.INFO)
-                    }
-                )
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            // Manual Buzzer Control Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1F2937)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF374151))
+                customBorderColor = MithaqTokens.Error.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(20.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(10.dp),
+                        .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFFF87171).copy(alpha = 0.15f)),
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MithaqTokens.Error.copy(alpha = 0.15f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = null,
-                                tint = Color(0xFFF87171),
-                                modifier = Modifier.size(16.dp)
+                                tint = MithaqTokens.Error,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "الزمور اليدوي (Pin 21)",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = Color.White
-                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                "الزمور اليدوي المباشر",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = MithaqTokens.PrimaryText
+                            )
+                            Text(
+                                "اختبار الزمور على دبابيس ESP32 (Pin 21)",
+                                fontSize = 10.sp,
+                                color = MithaqTokens.SecondaryText
+                            )
+                        }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
                                 onCommand("BUZZER_ON")
                                 addLog("تشغيل الزمور يدوياً", LogType.ERROR)
                             },
                             enabled = monitoring && isAuthenticated,
-                            modifier = Modifier.height(34.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF87171))
+                            modifier = Modifier.height(38.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.Error)
                         ) {
-                            Text("تشغيل", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("تشغيل", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MithaqTokens.White)
                         }
 
                         OutlinedButton(
@@ -911,208 +925,28 @@ fun AlarmDashboard(
                                 addLog("إيقاف الزمور اليدوي", LogType.SUCCESS)
                             },
                             enabled = monitoring && isAuthenticated,
-                            modifier = Modifier.height(34.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF34D399)),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF34D399))
+                            modifier = Modifier.height(38.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MithaqTokens.Success),
+                            border = BorderStroke(MithaqTokens.BorderWidthThin, MithaqTokens.Success)
                         ) {
-                            Text("إيقاف", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("إيقاف", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Connection Settings Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.Router,
-                                contentDescription = null,
-                                tint = Color(0xFF38BDF8),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "إعدادات الجهاز الحالي",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = Color.White
-                            )
-                        }
-
-                        FilledTonalButton(
-                            onClick = {
-                                coroutineScope.launch {
-                                    scanForEsp32()
-                                }
-                            },
-                            enabled = !isScanning && !monitoring,
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            if (isScanning) {
-                                CircularProgressIndicator(modifier = Modifier.size(10.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(4.dp))
-                                Text("جاري...", fontSize = 10.sp)
-                            } else {
-                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(12.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text("بحث تلقائي", fontSize = 10.sp)
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-
-                    OutlinedTextField(
-                        value = hostInput,
-                        onValueChange = { hostInput = it },
-                        label = { Text("عنوان IP", fontSize = 11.sp) },
-                        placeholder = { Text("192.168.1.50", fontSize = 11.sp, color = Color(0xFF64748B)) },
-                        leadingIcon = {
-                            Icon(Icons.Default.Wifi, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(16.dp))
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp),
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        textStyle = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            disabledTextColor = Color.Gray,
-                            focusedBorderColor = Color(0xFF38BDF8),
-                            unfocusedBorderColor = Color(0xFF374151),
-                            focusedLabelColor = Color(0xFF38BDF8),
-                            unfocusedLabelColor = Color(0xFF94A3B8),
-                            cursorColor = Color(0xFF38BDF8),
-                            focusedContainerColor = Color(0xFF0B0F19),
-                            unfocusedContainerColor = Color(0xFF0B0F19)
-                        ),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    OutlinedTextField(
-                        value = tokenInput,
-                        onValueChange = { tokenInput = it },
-                        label = { Text("كلمة المرور", fontSize = 11.sp) },
-                        placeholder = { Text("أدخل كلمة المرور", fontSize = 11.sp, color = Color(0xFF64748B)) },
-                        leadingIcon = {
-                            Icon(Icons.Default.VpnKey, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(16.dp))
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }, modifier = Modifier.size(24.dp)) {
-                                Icon(
-                                    if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                    contentDescription = null,
-                                    tint = Color(0xFF94A3B8),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp),
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        textStyle = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            disabledTextColor = Color.Gray,
-                            focusedBorderColor = Color(0xFF38BDF8),
-                            unfocusedBorderColor = Color(0xFF374151),
-                            focusedLabelColor = Color(0xFF38BDF8),
-                            unfocusedLabelColor = Color(0xFF94A3B8),
-                            cursorColor = Color(0xFF38BDF8),
-                            focusedContainerColor = Color(0xFF0B0F19),
-                            unfocusedContainerColor = Color(0xFF0B0F19)
-                        ),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
-                    )
-
-                    Spacer(Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                if (Build.VERSION.SDK_INT >= 33 &&
-                                    ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.POST_NOTIFICATIONS
-                                    ) != PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    startService()
-                                }
-                            },
-                            enabled = !monitoring && hostInput.isNotBlank() && tokenInput.isNotBlank(),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8))
-                        ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text("بدء المراقبة", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                onStop()
-                                monitoring = false
-                                addLog("تم إيقاف المراقبة", LogType.WARNING)
-                            },
-                            enabled = monitoring,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF87171)),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF87171))
-                        ) {
-                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text("إيقاف", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            // Activity Logs
-            if (activityLogs.isNotEmpty()) {
-                Card(
+            // Live Events Stream (Show/Hide controlled from Settings Switch)
+            if (showLogsState && activityLogs.isNotEmpty()) {
+                LiquidGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1F2937))
+                    customBorderColor = MithaqTokens.PrimaryBlue.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(20.dp)
                 ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
+                    Column(modifier = Modifier.padding(16.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1121,66 +955,66 @@ fun AlarmDashboard(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
-                                        .size(5.dp)
+                                        .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF38BDF8))
+                                        .background(MithaqTokens.PrimaryBlue)
                                 )
-                                Spacer(Modifier.width(5.dp))
+                                Spacer(Modifier.width(8.dp))
                                 Text(
                                     "السجل المباشر للأحداث",
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = Color.White
+                                    fontSize = 14.sp,
+                                    color = MithaqTokens.PrimaryText
                                 )
                             }
                             TextButton(
                                 onClick = { activityLogs = emptyList() },
                                 contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier.height(20.dp)
+                                modifier = Modifier.height(24.dp)
                             ) {
-                                Text("مسح", fontSize = 9.sp, color = Color(0xFF94A3B8))
+                                Text("مسح السجل", fontSize = 11.sp, color = MithaqTokens.SecondaryText)
                             }
                         }
 
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         activityLogs.forEach { entry ->
                             val dotColor = when (entry.type) {
-                                LogType.ESP_DISCOVERED -> Color(0xFFC084FC)
-                                LogType.SUCCESS -> Color(0xFF34D399)
-                                LogType.WARNING -> Color(0xFFFBBF24)
-                                LogType.ERROR -> Color(0xFFF87171)
-                                LogType.INFO -> Color(0xFF38BDF8)
+                                LogType.ESP_DISCOVERED -> MithaqTokens.AmbientPurple
+                                LogType.SUCCESS -> MithaqTokens.Success
+                                LogType.WARNING -> MithaqTokens.Warning
+                                LogType.ERROR -> MithaqTokens.Error
+                                LogType.INFO -> MithaqTokens.PrimaryBlue
                             }
 
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 2.dp),
+                                    .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(5.dp)
+                                        .size(6.dp)
                                         .clip(CircleShape)
                                         .background(dotColor)
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(10.dp))
                                 Text(
                                     text = entry.timestamp,
-                                    fontSize = 9.sp,
-                                    color = Color(0xFF64748B),
+                                    fontSize = 11.sp,
+                                    color = MithaqTokens.SecondaryText,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(10.dp))
                                 Text(
                                     text = entry.message,
-                                    fontSize = 10.sp,
+                                    fontSize = 12.sp,
                                     color = when (entry.type) {
-                                        LogType.ESP_DISCOVERED -> Color(0xFFE879F9)
-                                        LogType.SUCCESS -> Color(0xFF34D399)
-                                        LogType.ERROR -> Color(0xFFF87171)
-                                        else -> Color(0xFFE5E7EB)
+                                        LogType.ESP_DISCOVERED -> MithaqTokens.AmbientPurple
+                                        LogType.SUCCESS -> MithaqTokens.Success
+                                        LogType.ERROR -> MithaqTokens.Error
+                                        else -> MithaqTokens.PrimaryText
                                     },
                                     fontWeight = if (entry.type == LogType.ESP_DISCOVERED || entry.type == LogType.ERROR) FontWeight.Bold else FontWeight.Normal,
                                     modifier = Modifier.weight(1f),
@@ -1192,14 +1026,16 @@ fun AlarmDashboard(
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
-            Text("Real-Time Multi-ESP32 Hub v3.0", color = Color(0xFF475569), fontSize = 8.sp)
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(16.dp))
+            Text("ESP32 SECURITY HUB v3.0", color = MithaqTokens.SecondaryText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
         }
 
-        // Centralized 24/7 Permanent Autostart & Execution Guarantee Permissions Dialog
-        if (showPermissionsDialog) {
-            var isAutoStartConfigured by remember { mutableStateOf(settingsPrefs.getBoolean("autostart_configured", false)) }
+        // =========================================================================
+        // FULL SYSTEM & ALARM SETTINGS DIALOG (إعدادات النظام والإنذار)
+        // =========================================================================
+        if (showSettingsDialog) {
+            var isAutoStartConfigured by remember { mutableStateOf(devicePrefs.getBoolean("autostart_configured", false)) }
             val hasOverlay = Settings.canDrawOverlays(context)
             val hasAutoStart = AutoStartHelper.isAutoStartSupported()
             val hasNotification = if (Build.VERSION.SDK_INT >= 33) {
@@ -1220,48 +1056,366 @@ fun AlarmDashboard(
             } else true
 
             AlertDialog(
-                onDismissRequest = { showPermissionsDialog = false },
-                containerColor = Color(0xFF1E293B),
+                onDismissRequest = { showSettingsDialog = false },
+                containerColor = Color(0xFFF8FAFC).copy(alpha = 0.95f),
+                modifier = Modifier.widthIn(max = 520.dp),
+                shape = RoundedCornerShape(28.dp),
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Security, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Text("مركز إدارة الصلاحيات 24/7", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            Text("تحديث حالة الأذونات لحظياً والعمل الدائم", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Settings, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("إعدادات الجهاز والنظام", color = MithaqTokens.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            }
+                            IconButton(onClick = { showSettingsDialog = false }) {
+                                Icon(Icons.Default.Stop, contentDescription = null, tint = MithaqTokens.SecondaryText, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 },
                 text = {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.verticalScroll(rememberScrollState())
-                    ) {
-                        // 1. Notification Permission
-                        PermissionStatusRow(
-                            title = "1. الإشعارات والتنبيهات 🔔",
-                            description = "ضرورية لتلقي التنبيهات الأمنية الفورية عند كشف حركة.",
-                            isGranted = hasNotification,
-                            icon = Icons.Default.NotificationsActive,
-                            iconColor = Color(0xFF38BDF8),
-                            onGrant = {
-                                if (Build.VERSION.SDK_INT >= 33) {
-                                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            // SECTION 1: DEVICE & NETWORK SETTINGS
+                            Text(
+                                "🌐 إعدادات الجهاز الحالي الشبكية",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = MithaqTokens.PrimaryBlue
+                            )
+
+                            LiquidGlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                customBorderColor = MithaqTokens.PrimaryBlue.copy(alpha = 0.4f),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("عنوان الجهاز والحساب", fontSize = 12.sp, color = MithaqTokens.PrimaryText, fontWeight = FontWeight.Bold)
+                                        FilledTonalButton(
+                                            onClick = {
+                                                coroutineScope.launch {
+                                                    scanForEsp32()
+                                                }
+                                            },
+                                            enabled = !isScanning && !monitoring,
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = MithaqTokens.PrimaryBlue.copy(alpha = 0.15f)),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                        ) {
+                                            if (isScanning) {
+                                                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = MithaqTokens.PrimaryBlue)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("جاري...", fontSize = 11.sp, color = MithaqTokens.PrimaryText)
+                                            } else {
+                                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(14.dp), tint = MithaqTokens.PrimaryBlue)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("بحث تلقائي", fontSize = 11.sp, color = MithaqTokens.PrimaryText)
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(Modifier.height(8.dp))
+
+                                    OutlinedTextField(
+                                        value = hostInput,
+                                        onValueChange = { hostInput = it },
+                                        label = { Text("عنوان IP", fontSize = 11.sp) },
+                                        placeholder = { Text("192.168.1.50", fontSize = 11.sp, color = MithaqTokens.MutedText) },
+                                        leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(18.dp)) },
+                                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                                        singleLine = true,
+                                        textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = MithaqTokens.PrimaryBlue,
+                                            unfocusedBorderColor = Color(0xFFCBD5E1),
+                                            focusedContainerColor = Color(0xFFFFFFFF).copy(alpha = 0.40f),
+                                            unfocusedContainerColor = Color(0xFFFFFFFF).copy(alpha = 0.25f)
+                                        )
+                                    )
+
+                                    Spacer(Modifier.height(8.dp))
+
+                                    OutlinedTextField(
+                                        value = tokenInput,
+                                        onValueChange = { tokenInput = it },
+                                        label = { Text("كلمة المرور (Token)", fontSize = 11.sp) },
+                                        leadingIcon = { Icon(Icons.Default.VpnKey, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(18.dp)) },
+                                        trailingIcon = {
+                                            IconButton(onClick = { passwordVisible = !passwordVisible }, modifier = Modifier.size(24.dp)) {
+                                                Icon(if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff, contentDescription = null, tint = MithaqTokens.SecondaryText, modifier = Modifier.size(18.dp))
+                                            }
+                                        },
+                                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                                        singleLine = true,
+                                        textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = MithaqTokens.PrimaryBlue,
+                                            unfocusedBorderColor = Color(0xFFCBD5E1),
+                                            focusedContainerColor = Color(0xFFFFFFFF).copy(alpha = 0.40f),
+                                            unfocusedContainerColor = Color(0xFFFFFFFF).copy(alpha = 0.25f)
+                                        )
+                                    )
+
+                                    Spacer(Modifier.height(10.dp))
+
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                } else {
+                                                    startService()
+                                                    showSettingsDialog = false
+                                                }
+                                            },
+                                            enabled = !monitoring && hostInput.isNotBlank() && tokenInput.isNotBlank(),
+                                            modifier = Modifier.weight(1f).height(40.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
+                                        ) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp), tint = MithaqTokens.White)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("بدء المراقبة", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MithaqTokens.White)
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                stopServiceManually()
+                                            },
+                                            enabled = monitoring,
+                                            modifier = Modifier.weight(1f).height(40.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MithaqTokens.Error),
+                                            border = BorderStroke(MithaqTokens.BorderWidthThin, MithaqTokens.Error)
+                                        ) {
+                                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("إيقاف المراقبة", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
                             }
-                        )
 
-                        // 2. Exact Alarms & Reminders Permission (Android 12+)
-                        if (Build.VERSION.SDK_INT >= 31) {
+                            // SECTION 2: AUTO-BUZZER, LOGS & ALARM SOUND CONFIG
+                            Text(
+                                "🔔 إعدادات خيارات الصوت والسجل التلقائي",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = MithaqTokens.PrimaryBlue
+                            )
+
+                            // Auto-Buzzer Switch Card
+                            LiquidGlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                customBorderColor = MithaqTokens.Success.copy(alpha = 0.4f),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("الزمور التلقائي عند الحركة", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MithaqTokens.PrimaryText)
+                                        Text(if (autoBuzzerState) "يعمل تلقائياً ويسكت مع إيقاف الإنذار" else "يدوي فقط", fontSize = 10.sp, color = MithaqTokens.SecondaryText)
+                                    }
+                                    Switch(
+                                        checked = autoBuzzerState,
+                                        onCheckedChange = { enabled ->
+                                            autoBuzzerState = enabled
+                                            devicePrefs.edit { putBoolean("auto_buzzer", enabled) }
+                                            if (enabled) onCommand("AUTO_BUZZER_ON") else onCommand("AUTO_BUZZER_OFF")
+                                        },
+                                        colors = SwitchDefaults.colors(checkedThumbColor = MithaqTokens.White, checkedTrackColor = MithaqTokens.Success)
+                                    )
+                                }
+                            }
+
+                            // Show Live Activity Logs Switch Card
+                            LiquidGlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                customBorderColor = MithaqTokens.PrimaryBlue.copy(alpha = 0.4f),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("عرض السجل المباشر للأحداث", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MithaqTokens.PrimaryText)
+                                        Text(if (showLogsState) "إظهار سجل الأحداث بالواجهة الرئيسية" else "إخفاء سجل الأحداث بالواجهة الرئيسية", fontSize = 10.sp, color = MithaqTokens.SecondaryText)
+                                    }
+                                    Switch(
+                                        checked = showLogsState,
+                                        onCheckedChange = { enabled ->
+                                            showLogsState = enabled
+                                            devicePrefs.edit { putBoolean("show_activity_logs", enabled) }
+                                        },
+                                        colors = SwitchDefaults.colors(checkedThumbColor = MithaqTokens.White, checkedTrackColor = MithaqTokens.Success)
+                                    )
+                                }
+                            }
+
+                            // Sound Selector
+                            LiquidGlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                customBorderColor = MithaqTokens.PrimaryBlue.copy(alpha = 0.4f),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("نغمة الإنذار والزمور المختارة", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MithaqTokens.PrimaryText)
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                devicePrefs.edit { putString("alarm_sound_type", "DEFAULT") }
+                                                currentSoundType = "DEFAULT"
+                                            },
+                                            modifier = Modifier.weight(1f).height(36.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = if (currentSoundType == "DEFAULT") MithaqTokens.PrimaryBlue else Color(0xFFE2E8F0).copy(alpha = 0.6f))
+                                        ) {
+                                            Text("الافتراضي", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (currentSoundType == "DEFAULT") MithaqTokens.White else MithaqTokens.PrimaryText)
+                                        }
+
+                                        Button(
+                                            onClick = {
+                                                devicePrefs.edit { putString("alarm_sound_type", "POLICE") }
+                                                currentSoundType = "POLICE"
+                                            },
+                                            modifier = Modifier.weight(1f).height(36.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = if (currentSoundType == "POLICE") MithaqTokens.PrimaryBlue else Color(0xFFE2E8F0).copy(alpha = 0.6f))
+                                        ) {
+                                            Text("صفارة شرطة", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (currentSoundType == "POLICE") MithaqTokens.White else MithaqTokens.PrimaryText)
+                                        }
+
+                                        Button(
+                                            onClick = { audioPicker.launch("audio/*") },
+                                            modifier = Modifier.weight(1f).height(36.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = if (currentSoundType == "CUSTOM") MithaqTokens.PrimaryBlue else Color(0xFFE2E8F0).copy(alpha = 0.6f))
+                                        ) {
+                                            Text("ملف صوتي", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (currentSoundType == "CUSTOM") MithaqTokens.White else MithaqTokens.PrimaryText)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // SECTION 3: 24/7 PERMISSIONS MANAGEMENT
+                            Text(
+                                "🛡️ إدارة الصلاحيات وضمان التشغيل 24/7",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = MithaqTokens.PrimaryBlue
+                            )
+
                             PermissionStatusRow(
-                                title = "2. ضبط المنبهات والتذكيرات الدقيقة ⏰",
-                                description = "مطلوبة لإبقاء خدمة المراقبة دقيقة وتلقائية بالكامل.",
-                                isGranted = hasExactAlarm,
-                                icon = Icons.Default.AccessAlarm,
-                                iconColor = Color(0xFF34D399),
+                                title = "1. الإشعارات والتنبيهات 🔔",
+                                description = "ضرورية لتلقي التنبيهات الأمنية الفورية عند كشف حركة.",
+                                isGranted = hasNotification,
+                                icon = Icons.Default.NotificationsActive,
+                                iconColor = MithaqTokens.PrimaryBlue,
+                                onGrant = {
+                                    if (Build.VERSION.SDK_INT >= 33) {
+                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                }
+                            )
+
+                            if (Build.VERSION.SDK_INT >= 31) {
+                                PermissionStatusRow(
+                                    title = "2. ضبط المنبهات والتذكيرات الدقيقة ⏰",
+                                    description = "مطلوبة لإبقاء خدمة المراقبة دقيقة وتلقائية بالكامل.",
+                                    isGranted = hasExactAlarm,
+                                    icon = Icons.Default.AccessAlarm,
+                                    iconColor = MithaqTokens.Success,
+                                    onGrant = {
+                                        try {
+                                            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                                data = "package:${context.packageName}".toUri()
+                                            }
+                                            context.startActivity(intent)
+                                        } catch (_: Exception) {}
+                                    }
+                                )
+                            }
+
+                            if (Build.VERSION.SDK_INT >= 34) {
+                                PermissionStatusRow(
+                                    title = "3. إنذار ملء الشاشة 🚨",
+                                    description = "يسمح بإطلاق الشاشة الحمراء فوراً حتى عند قفل الموبايل.",
+                                    isGranted = hasFullScreenIntent,
+                                    icon = Icons.Default.Warning,
+                                    iconColor = MithaqTokens.Error,
+                                    onGrant = {
+                                        try {
+                                            val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                                                data = "package:${context.packageName}".toUri()
+                                            }
+                                            context.startActivity(intent)
+                                        } catch (_: Exception) {}
+                                    }
+                                )
+                            }
+
+                            if (hasAutoStart) {
+                                PermissionStatusRow(
+                                    title = "4. التشغيل التلقائي (Auto-Start) 🔄",
+                                    description = "منع هواتف (Xiaomi, Huawei, Oppo, Samsung) من قفل التطبيق بالخلفية.",
+                                    isGranted = isAutoStartConfigured,
+                                    icon = Icons.Default.PlayArrow,
+                                    iconColor = MithaqTokens.PrimaryBlue,
+                                    onGrant = {
+                                        devicePrefs.edit { putBoolean("autostart_configured", true) }
+                                        isAutoStartConfigured = true
+                                        AutoStartHelper.openAutoStartSettings(context)
+                                    }
+                                )
+                            }
+
+                            PermissionStatusRow(
+                                title = "5. استثناء توفير البطارية 🔋",
+                                description = "يضمن استمرار الخدمة 24/7 دون أن يوقفها موفر الطاقة.",
+                                isGranted = isIgnoringBattery,
+                                icon = Icons.Default.BatteryChargingFull,
+                                iconColor = MithaqTokens.Warning,
                                 onGrant = {
                                     try {
-                                        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                            data = "package:${context.packageName}".toUri()
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {}
+                                }
+                            )
+
+                            PermissionStatusRow(
+                                title = "6. الظهور فوق التطبيقات 🪟",
+                                description = "يسمح بفتح نافذة التحذير فوق أي تطبيق آخر مفعل.",
+                                isGranted = hasOverlay,
+                                icon = Icons.Default.SystemUpdate,
+                                iconColor = MithaqTokens.AmbientPurple,
+                                onGrant = {
+                                    try {
+                                        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
                                             data = "package:${context.packageName}".toUri()
                                         }
                                         context.startActivity(intent)
@@ -1269,84 +1423,14 @@ fun AlarmDashboard(
                                 }
                             )
                         }
-
-                        // 3. Full Screen Alarm Intent Permission (Android 14+)
-                        if (Build.VERSION.SDK_INT >= 34) {
-                            PermissionStatusRow(
-                                title = "3. إنذار ملء الشاشة 🚨",
-                                description = "يسمح بإطلاق الشاشة الحمراء فوراً حتى عند قفل الموبايل.",
-                                isGranted = hasFullScreenIntent,
-                                icon = Icons.Default.Warning,
-                                iconColor = Color(0xFFF87171),
-                                onGrant = {
-                                    try {
-                                        val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
-                                            data = "package:${context.packageName}".toUri()
-                                        }
-                                        context.startActivity(intent)
-                                    } catch (_: Exception) {}
-                                }
-                            )
-                        }
-
-                        // 4. OEM Auto-Start Manager
-                        if (hasAutoStart) {
-                            PermissionStatusRow(
-                                title = "4. التشغيل التلقائي (Auto-Start) 🔄",
-                                description = "منع هواتف (Xiaomi, Huawei, Oppo, Samsung) من قفل التطبيق بالخلفية.",
-                                isGranted = isAutoStartConfigured,
-                                icon = Icons.Default.PlayArrow,
-                                iconColor = Color(0xFF38BDF8),
-                                onGrant = {
-                                    settingsPrefs.edit { putBoolean("autostart_configured", true) }
-                                    isAutoStartConfigured = true
-                                    AutoStartHelper.openAutoStartSettings(context)
-                                    addLog("تم فتح إعدادات التشغيل التلقائي", LogType.SUCCESS)
-                                }
-                            )
-                        }
-
-                        // 5. Ignore Battery Optimizations
-                        PermissionStatusRow(
-                            title = "5. استثناء توفير البطارية 🔋",
-                            description = "يضمن استمرار الخدمة 24/7 دون أن يوقفها موفر الطاقة.",
-                            isGranted = isIgnoringBattery,
-                            icon = Icons.Default.BatteryChargingFull,
-                            iconColor = Color(0xFFFBBF24),
-                            onGrant = {
-                                try {
-                                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                        data = "package:${context.packageName}".toUri()
-                                    }
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {}
-                            }
-                        )
-
-                        // 6. Display Over Other Apps (Overlay)
-                        PermissionStatusRow(
-                            title = "6. الظهور فوق التطبيقات 🪟",
-                            description = "يسمح بفتح نافذة التحذير فوق أي تطبيق آخر مفعل.",
-                            isGranted = hasOverlay,
-                            icon = Icons.Default.SystemUpdate,
-                            iconColor = Color(0xFFA855F7),
-                            onGrant = {
-                                try {
-                                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
-                                        data = "package:${context.packageName}".toUri()
-                                    }
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {}
-                            }
-                        )
                     }
                 },
                 confirmButton = {
                     Button(
-                        onClick = { showPermissionsDialog = false },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8))
+                        onClick = { showSettingsDialog = false },
+                        colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
                     ) {
-                        Text("إغلاق والعودة", color = Color.Black, fontWeight = FontWeight.Bold)
+                        Text("حفظ التغيرات وإغلاق", color = MithaqTokens.White, fontWeight = FontWeight.Bold)
                     }
                 }
             )
@@ -1360,31 +1444,38 @@ fun AlarmDashboard(
 
             AlertDialog(
                 onDismissRequest = { showAddDeviceDialog = false },
-                containerColor = Color(0xFF1E293B),
-                title = { Text("إضافة جهاز ESP32 جديد", color = Color.White, fontSize = 16.sp) },
+                containerColor = Color(0xFFF8FAFC).copy(alpha = 0.95f),
+                shape = RoundedCornerShape(28.dp),
+                title = {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Text("إضافة جهاز ESP32 جديد", color = MithaqTokens.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = newName,
-                            onValueChange = { newName = it },
-                            label = { Text("اسم الجهاز (مثال: المستودع)", fontSize = 11.sp) },
-                            singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp)
-                        )
-                        OutlinedTextField(
-                            value = newHost,
-                            onValueChange = { newHost = it },
-                            label = { Text("عنوان IP", fontSize = 11.sp) },
-                            singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp)
-                        )
-                        OutlinedTextField(
-                            value = newToken,
-                            onValueChange = { newToken = it },
-                            label = { Text("كلمة المرور (Token)", fontSize = 11.sp) },
-                            singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp)
-                        )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Column(verticalArrangement = Arrangement.spacedBy(MithaqTokens.SpacingS)) {
+                            OutlinedTextField(
+                                value = newName,
+                                onValueChange = { newName = it },
+                                label = { Text("اسم الجهاز (مثال: المستودع)", fontSize = 11.sp) },
+                                singleLine = true,
+                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
+                            )
+                            OutlinedTextField(
+                                value = newHost,
+                                onValueChange = { newHost = it },
+                                label = { Text("عنوان IP", fontSize = 11.sp) },
+                                singleLine = true,
+                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
+                            )
+                            OutlinedTextField(
+                                value = newToken,
+                                onValueChange = { newToken = it },
+                                label = { Text("كلمة المرور (Token)", fontSize = 11.sp) },
+                                singleLine = true,
+                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
+                            )
+                        }
                     }
                 },
                 confirmButton = {
@@ -1402,14 +1493,14 @@ fun AlarmDashboard(
                                 addLog("تم إضافة الجهاز: ${newDev.name}", LogType.SUCCESS)
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8))
+                        colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
                     ) {
-                        Text("حفظ وإضافة", color = Color.Black, fontWeight = FontWeight.Bold)
+                        Text("حفظ وإضافة", color = MithaqTokens.White, fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showAddDeviceDialog = false }) {
-                        Text("إلغاء", color = Color(0xFF94A3B8))
+                        Text("إلغاء", color = MithaqTokens.SecondaryText)
                     }
                 }
             )
@@ -1423,31 +1514,38 @@ fun AlarmDashboard(
 
             AlertDialog(
                 onDismissRequest = { editingDevice = null },
-                containerColor = Color(0xFF1E293B),
-                title = { Text("تعديل أو حذف الجهاز", color = Color.White, fontSize = 16.sp) },
+                containerColor = Color(0xFFF8FAFC).copy(alpha = 0.95f),
+                shape = RoundedCornerShape(28.dp),
+                title = {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Text("تعديل أو حذف الجهاز", color = MithaqTokens.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = editName,
-                            onValueChange = { editName = it },
-                            label = { Text("اسم الجهاز", fontSize = 11.sp) },
-                            singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp)
-                        )
-                        OutlinedTextField(
-                            value = editHost,
-                            onValueChange = { editHost = it },
-                            label = { Text("عنوان IP", fontSize = 11.sp) },
-                            singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp)
-                        )
-                        OutlinedTextField(
-                            value = editToken,
-                            onValueChange = { editToken = it },
-                            label = { Text("كلمة المرور (Token)", fontSize = 11.sp) },
-                            singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp)
-                        )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Column(verticalArrangement = Arrangement.spacedBy(MithaqTokens.SpacingS)) {
+                            OutlinedTextField(
+                                value = editName,
+                                onValueChange = { editName = it },
+                                label = { Text("اسم الجهاز", fontSize = 11.sp) },
+                                singleLine = true,
+                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
+                            )
+                            OutlinedTextField(
+                                value = editHost,
+                                onValueChange = { editHost = it },
+                                label = { Text("عنوان IP", fontSize = 11.sp) },
+                                singleLine = true,
+                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
+                            )
+                            OutlinedTextField(
+                                value = editToken,
+                                onValueChange = { editToken = it },
+                                label = { Text("كلمة المرور (Token)", fontSize = 11.sp) },
+                                singleLine = true,
+                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
+                            )
+                        }
                     }
                 },
                 confirmButton = {
@@ -1464,9 +1562,9 @@ fun AlarmDashboard(
                             editingDevice = null
                             addLog("تم تحديث بيانات الجهاز", LogType.SUCCESS)
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8))
+                        colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
                     ) {
-                        Text("حفظ التعديلات", color = Color.Black, fontWeight = FontWeight.Bold)
+                        Text("حفظ التعديلات", color = MithaqTokens.White, fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
@@ -1485,10 +1583,10 @@ fun AlarmDashboard(
                                 addLog("تم حذف الجهاز", LogType.WARNING)
                             }
                         ) {
-                            Text("حذف الجهاز", color = Color(0xFFF87171))
+                            Text("حذف الجهاز", color = MithaqTokens.Error)
                         }
                         TextButton(onClick = { editingDevice = null }) {
-                            Text("إلغاء", color = Color(0xFF94A3B8))
+                            Text("إلغاء", color = MithaqTokens.SecondaryText)
                         }
                     }
                 }
@@ -1499,54 +1597,59 @@ fun AlarmDashboard(
         if (showGuideDialog) {
             AlertDialog(
                 onDismissRequest = { showGuideDialog = false },
-                containerColor = Color(0xFF1E293B),
+                containerColor = Color(0xFFF8FAFC).copy(alpha = 0.95f),
+                shape = RoundedCornerShape(28.dp),
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Wifi, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("دليل ربط ESP32 بالواي فاي لأول مرة", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Wifi, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(MithaqTokens.SpacingS))
+                            Text("دليل ربط ESP32 بالواي فاي لأول مرة", color = MithaqTokens.PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GuideStepItem(
-                            step = "1",
-                            text = "عند تشغيل الـ ESP32 لأول مرة (أو إذا لم يجد شبكة محفوظة)، سيبث شبكة واي فاي خاصة به اسمها ....."
-                        )
-                        GuideStepItem(
-                            step = "2",
-                            text = "تتصل بهاتفك بهذه الشبكة (كلمة المرور: ahmadsaleh)، وتفتح المتصفح على العنوان 192.168.4.1."
-                        )
-                        GuideStepItem(
-                            step = "3",
-                            text = "ستظهر لك صفحة ويب بسيطة تدخل من خلالها اسم شبكة منزلك (SSID) وكلمة المرور (Password) وكلمة مرور التطبيق (Token)."
-                        )
-                        GuideStepItem(
-                            step = "4",
-                            text = "يحفظ الـ ESP32 هذه البيانات في الذاكرة الداخلية ويعيد تشغيل نفسه ليتصل بشبكة منزلك تلقائياً للأبد!"
-                        )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Column(verticalArrangement = Arrangement.spacedBy(MithaqTokens.SpacingS)) {
+                            GuideStepItem(
+                                step = "1",
+                                text = "عند تشغيل الـ ESP32 لأول مرة (أو إذا لم يجد شبكة محفوظة)، سيبث شبكة واي فاي خاصة به اسمها ....."
+                            )
+                            GuideStepItem(
+                                step = "2",
+                                text = "تتصل بهاتفك بهذه الشبكة (كلمة المرور: ahmadsaleh)، وتفتح المتصفح على العنوان 192.168.4.1."
+                            )
+                            GuideStepItem(
+                                step = "3",
+                                text = "ستظهر لك صفحة ويب بسيطة تدخل من خلالها اسم شبكة منزلك (SSID) وكلمة المرور (Password) وكلمة مرور التطبيق (Token)."
+                            )
+                            GuideStepItem(
+                                step = "4",
+                                text = "يحفظ الـ ESP32 هذه البيانات في الذاكرة الداخلية ويعيد تشغيل نفسه ليتصل بشبكة منزلك تلقائياً للأبد!"
+                            )
+                        }
                     }
                 },
                 confirmButton = {
                     Button(
                         onClick = { showGuideDialog = false },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8))
+                        colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
                     ) {
-                        Text("فهمت، شكراً", color = Color.Black, fontWeight = FontWeight.Bold)
+                        Text("فهمت، شكراً", color = MithaqTokens.White, fontWeight = FontWeight.Bold)
                     }
                 }
             )
         }
 
-        // Flashing Terrifying Red Emergency Warning Overlay
+        // Flashing Emergency Warning Overlay
         AnimatedVisibility(
             visible = showEmergencyAlert,
             modifier = Modifier.fillMaxSize()
         ) {
             val infiniteTransition = rememberInfiniteTransition(label = "emergencyFlashing")
             val flashingColor by infiniteTransition.animateColor(
-                initialValue = Color(0xFFDC2626), // Bright Red
-                targetValue = Color(0xFF450A0A),  // Deep Crimson Red
+                initialValue = MithaqTokens.Error,
+                targetValue = Color(0xFF991B1B),
                 animationSpec = infiniteRepeatable(
                     animation = tween(350, easing = FastOutSlowInEasing),
                     repeatMode = RepeatMode.Reverse
@@ -1555,7 +1658,7 @@ fun AlarmDashboard(
             )
             val iconScale by infiniteTransition.animateFloat(
                 initialValue = 1f,
-                targetValue = 1.25f,
+                targetValue = 1.20f,
                 animationSpec = infiniteRepeatable(
                     animation = tween(350, easing = FastOutSlowInEasing),
                     repeatMode = RepeatMode.Reverse
@@ -1567,7 +1670,7 @@ fun AlarmDashboard(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(flashingColor)
-                    .padding(20.dp),
+                    .padding(MithaqTokens.SpacingXL),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -1580,20 +1683,20 @@ fun AlarmDashboard(
                             .size(110.dp)
                             .scale(iconScale)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.2f)),
+                            .background(MithaqTokens.White.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(82.dp)
                                 .clip(CircleShape)
-                                .background(Color.White),
+                                .background(MithaqTokens.White),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.Warning,
                                 contentDescription = null,
-                                tint = Color(0xFFDC2626),
+                                tint = MithaqTokens.Error,
                                 modifier = Modifier.size(52.dp)
                             )
                         }
@@ -1605,17 +1708,17 @@ fun AlarmDashboard(
                         text = "🚨 تنبيه أمني خطير جداً! 🚨",
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = MithaqTokens.White,
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(MithaqTokens.SpacingM))
 
                     Text(
                         text = "تم رصد حركة باقتحام في المكان المراقب الآن!\nتم إطلاق صفارة الإنذار بصوت مرتفع مع اهتزاز قوي.",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color(0xFFFECACA),
+                        color = MithaqTokens.White.copy(alpha = 0.9f),
                         textAlign = TextAlign.Center,
                         lineHeight = 22.sp
                     )
@@ -1635,24 +1738,24 @@ fun AlarmDashboard(
                         modifier = Modifier
                             .fillMaxWidth(0.9f)
                             .height(54.dp),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White
+                            containerColor = MithaqTokens.White
                         ),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 8.dp)
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = MithaqTokens.ElevationMedium)
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.VolumeOff,
                             contentDescription = null,
-                            tint = Color(0xFF7F1D1D),
+                            tint = MithaqTokens.Error,
                             modifier = Modifier.size(22.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(MithaqTokens.SpacingS))
                         Text(
                             text = "إسكات الإنذار وإغلاق التحذير",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF7F1D1D)
+                            color = MithaqTokens.Error
                         )
                     }
                 }
@@ -1670,17 +1773,13 @@ fun PermissionStatusRow(
     iconColor: Color,
     onGrant: () -> Unit
 ) {
-    Card(
+    LiquidGlassCard(
         onClick = onGrant,
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (isGranted) Color(0xFF059669).copy(alpha = 0.5f) else Color(0xFFB91C1C).copy(alpha = 0.5f)
-        ),
+        shape = RoundedCornerShape(18.dp),
+        customBorderColor = if (isGranted) MithaqTokens.Success else MithaqTokens.Error,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1692,31 +1791,31 @@ fun PermissionStatusRow(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(iconColor.copy(alpha = 0.15f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(16.dp))
+                        Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(17.dp))
                     }
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = title,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = MithaqTokens.PrimaryText
                     )
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (isGranted) Color(0xFF064E3B) else Color(0xFF7F1D1D)
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isGranted) MithaqTokens.Success.copy(alpha = 0.15f) else MithaqTokens.Error.copy(alpha = 0.15f)
                 ) {
                     Text(
                         text = if (isGranted) "مفعلة ✅" else "منح الإذن ⚡",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isGranted) Color(0xFF34D399) else Color(0xFFFCA5A5),
+                        color = if (isGranted) MithaqTokens.Success else MithaqTokens.Error,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
@@ -1727,7 +1826,7 @@ fun PermissionStatusRow(
             Text(
                 text = description,
                 fontSize = 10.sp,
-                color = Color(0xFF94A3B8),
+                color = MithaqTokens.SecondaryText,
                 lineHeight = 14.sp
             )
         }
@@ -1744,16 +1843,16 @@ fun GuideStepItem(step: String, text: String) {
             modifier = Modifier
                 .size(22.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF38BDF8)),
+                .background(MithaqTokens.PrimaryBlue),
             contentAlignment = Alignment.Center
         ) {
-            Text(step, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+            Text(step, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MithaqTokens.White)
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(MithaqTokens.SpacingS))
         Text(
             text = text,
             fontSize = 12.sp,
-            color = Color(0xFFE2E8F0),
+            color = MithaqTokens.PrimaryText,
             modifier = Modifier.weight(1f),
             lineHeight = 17.sp
         )
@@ -1788,23 +1887,22 @@ fun HeroStatusCard(
     serviceStatus: String,
     statusColor: Color
 ) {
-    Card(
+    LiquidGlassCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1F2937)),
-        border = androidx.compose.foundation.BorderStroke(1.dp, statusColor.copy(alpha = 0.4f))
+        shape = RoundedCornerShape(20.dp),
+        customBorderColor = statusColor
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
-                    .background(statusColor.copy(alpha = 0.2f)),
+                    .background(statusColor.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
@@ -1815,20 +1913,20 @@ fun HeroStatusCard(
                 )
             }
 
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (monitoring) "حالة الاتصال والخدمة" else "المراقبة متوقفة",
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = MithaqTokens.PrimaryText
                 )
-                Spacer(Modifier.height(1.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = serviceStatus,
-                    fontSize = 10.sp,
-                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp,
+                    color = MithaqTokens.SecondaryText,
                     maxLines = 1
                 )
             }
@@ -1846,55 +1944,48 @@ fun ModernGridCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Card(
+    LiquidGlassCard(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color(0xFF1F2937),
-            disabledContainerColor = Color(0xFF1F2937).copy(alpha = 0.4f)
-        ),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (enabled) color.copy(alpha = 0.3f) else Color(0xFF374151)
-        ),
-        modifier = modifier.height(52.dp)
+        shape = RoundedCornerShape(20.dp),
+        customBorderColor = if (enabled) color else null,
+        modifier = modifier.height(58.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (enabled) color.copy(alpha = 0.15f) else Color(0xFF374151)),
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (enabled) color.copy(alpha = 0.15f) else MithaqTokens.MutedText.copy(alpha = 0.2f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (enabled) color else Color(0xFF6B7280),
-                    modifier = Modifier.size(14.dp)
+                    tint = if (enabled) color else MithaqTokens.SecondaryText,
+                    modifier = Modifier.size(17.dp)
                 )
             }
 
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(MithaqTokens.SpacingS))
 
             Column {
                 Text(
                     text = title,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (enabled) Color.White else Color(0xFF6B7280)
+                    color = if (enabled) MithaqTokens.PrimaryText else MithaqTokens.SecondaryText
                 )
                 Text(
                     text = subtitle,
-                    fontSize = 8.sp,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF6B7280)
+                    color = MithaqTokens.SecondaryText
                 )
             }
         }

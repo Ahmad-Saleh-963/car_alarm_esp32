@@ -302,7 +302,7 @@ class AlarmSocketService : Service() {
                         return
                     }
                     Log.i(TAG, "WebSocket connected")
-                    webSocket.send("AUTH:$token")
+                    webSocket.send("AUTH $token")
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -360,7 +360,7 @@ class AlarmSocketService : Service() {
                     Log.i(TAG, "Authenticating...")
                 }
 
-                "auth_ok" -> {
+                "authenticated", "auth_ok" -> {
                     authenticated = true
                     reconnectDelay = 1000L
                     lastAuthTime = System.currentTimeMillis()
@@ -394,10 +394,12 @@ class AlarmSocketService : Service() {
 
                 "armed" -> {
                     updateServiceStatus("نظام الحماية مفعل (ARMED)", connected = true, auth = true)
+                    getSharedPreferences("service_state", MODE_PRIVATE).edit().putBoolean("is_armed", true).apply()
                 }
 
                 "disarmed" -> {
                     updateServiceStatus("نظام الحماية معطل (DISARMED)", connected = true, auth = true)
+                    getSharedPreferences("service_state", MODE_PRIVATE).edit().putBoolean("is_armed", false).apply()
                     stopSirenSound()
                 }
 
