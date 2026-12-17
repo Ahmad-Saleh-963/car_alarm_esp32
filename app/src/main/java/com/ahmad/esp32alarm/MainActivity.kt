@@ -28,9 +28,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -237,8 +235,7 @@ data class LogEntry(
     val type: LogType = LogType.INFO
 )
 
-@SuppressLint("BatteryLife", "UseKtx")
-@OptIn(ExperimentalFoundationApi::class)
+@SuppressLint("BatteryLife", "UseKtx", "UnusedBoxWithConstraintsScope")
 @Composable
 fun AlarmDashboard(
     onStart: (String, String) -> Unit,
@@ -253,11 +250,12 @@ fun AlarmDashboard(
     var devices by remember {
         mutableStateOf(
             securePrefs.loadDevices().let { loaded ->
-                if (loaded.isEmpty()) {
-                    val defaultDev = EspDevice(name = "جهاز رئيسي", host = "192.168.1.50", token = "ahmadsaleh")
+                loaded.ifEmpty {
+                    val defaultDev =
+                        EspDevice(name = "جهاز رئيسي", host = "192.168.1.50", token = "ahmadsaleh")
                     securePrefs.saveDevices(listOf(defaultDev))
                     listOf(defaultDev)
-                } else loaded
+                }
             }
         )
     }
@@ -1038,22 +1036,17 @@ fun AlarmDashboard(
             var isAutoStartConfigured by remember { mutableStateOf(devicePrefs.getBoolean("autostart_configured", false)) }
             val hasOverlay = Settings.canDrawOverlays(context)
             val hasAutoStart = AutoStartHelper.isAutoStartSupported()
-            val hasNotification = if (Build.VERSION.SDK_INT >= 33) {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            } else true
+            val hasNotification =
+                Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val hasExactAlarm = if (Build.VERSION.SDK_INT >= 31) {
-                alarmManager.canScheduleExactAlarms()
-            } else true
+            val hasExactAlarm = Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms()
 
             val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             val isIgnoringBattery = powerManager.isIgnoringBatteryOptimizations(context.packageName)
 
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val hasFullScreenIntent = if (Build.VERSION.SDK_INT >= 34) {
-                notificationManager.canUseFullScreenIntent()
-            } else true
+            val hasFullScreenIntent = Build.VERSION.SDK_INT < 34 || notificationManager.canUseFullScreenIntent()
 
             AlertDialog(
                 onDismissRequest = { showSettingsDialog = false },
@@ -1877,7 +1870,7 @@ fun getLocalSubnet(): String? {
                 }
             }
         }
-    } catch (e: Exception) {}
+    } catch (_: Exception) {}
     return null
 }
 
