@@ -269,6 +269,8 @@ fun AlarmDashboard(
     var tokenInput by remember { mutableStateOf(selectedDevice?.token ?: "ahmadsaleh") }
     var passwordVisible by remember { mutableStateOf(false) }
     var isScanning by remember { mutableStateOf(false) }
+    var scanStatusMessage by remember { mutableStateOf("") }
+    var scanFoundIp by remember { mutableStateOf(false) }
     var showAddDeviceDialog by remember { mutableStateOf(false) }
     var showGuideDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -392,8 +394,10 @@ fun AlarmDashboard(
     }
 
     // Ultra Fast & 100% Guaranteed Parallel Subnet & UDP Discovery Scanner
-    suspend fun scanForEsp32() {
+    suspend fun scanForEsp32(): String? {
         isScanning = true
+        scanStatusMessage = "جاري البحث في الشبكة..."
+        scanFoundIp = false
         addLog("جاري البحث عن الحساس...", LogType.INFO)
 
         val foundIp = withContext(Dispatchers.IO) {
@@ -443,11 +447,14 @@ fun AlarmDashboard(
 
         isScanning = false
         if (foundIp != null) {
-            hostInput = foundIp
+            scanFoundIp = true
+            scanStatusMessage = "تم العثور على الجهاز: $foundIp"
             addLog("🎯 تم اكتشاف ESP32 تلقائياً: $foundIp", LogType.ESP_DISCOVERED)
         } else {
+            scanStatusMessage = "لم يتم العثور على الجهاز، يمكنك إدخال IP يدويًا"
             addLog("⚠️ لم يتم العثور تلقائياً، أدخل IP يدوياً.", LogType.WARNING)
         }
+        return foundIp
     }
 
     fun startService() {
@@ -532,8 +539,12 @@ fun AlarmDashboard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                HeaderBrand()
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                HeaderBrand(modifier = Modifier.weight(1f), compact = true)
+                                Spacer(Modifier.width(6.dp))
+                                Row(
+                                    modifier = Modifier.width(78.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     IconButton(
                                         onClick = { showSettingsDialog = true },
                                         modifier = Modifier
@@ -1114,10 +1125,13 @@ fun AlarmDashboard(
                                         FilledTonalButton(
                                             onClick = {
                                                 coroutineScope.launch {
-                                                    scanForEsp32()
+                                                    val foundIp = scanForEsp32()
+                                                    if (foundIp != null) {
+                                                        hostInput = foundIp
+                                                    }
                                                 }
                                             },
-                                            enabled = !isScanning && !monitoring,
+                                            enabled = !isScanning,
                                             shape = RoundedCornerShape(12.dp),
                                             colors = ButtonDefaults.filledTonalButtonColors(containerColor = MithaqTokens.PrimaryBlue.copy(alpha = 0.15f)),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
@@ -1130,6 +1144,38 @@ fun AlarmDashboard(
                                                 Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(14.dp), tint = MithaqTokens.PrimaryBlue)
                                                 Spacer(Modifier.width(4.dp))
                                                 Text("بحث تلقائي", fontSize = 11.sp, color = MithaqTokens.PrimaryText)
+                                            }
+                                        }
+                                    }
+
+                                    if (scanStatusMessage.isNotBlank()) {
+                                        Spacer(Modifier.height(8.dp))
+                                        LiquidGlassCard(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                            customBorderColor = if (scanFoundIp) MithaqTokens.Success else MithaqTokens.Warning,
+                                            elevation = 0.dp
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (scanFoundIp) MithaqTokens.Success else MithaqTokens.Warning)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = scanStatusMessage,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (scanFoundIp) MithaqTokens.Success else MithaqTokens.SecondaryText,
+                                                    modifier = Modifier.weight(1f)
+                                                )
                                             }
                                         }
                                     }
@@ -1444,8 +1490,11 @@ fun AlarmDashboard(
         // Add Device Dialog
         if (showAddDeviceDialog) {
             var newName by remember { mutableStateOf("") }
-            var newHost by remember { mutableStateOf(hostInput) }
-            var newToken by remember { mutableStateOf(tokenInput) }
+            var newHost by remember { mutableStateOf("") }
+            var newToken by remember { mutableStateOf("") }
+            var newPasswordVisible by remember { mutableStateOf(false) }
+            var addScanMessage by remember { mutableStateOf("") }
+            var addScanFound by remember { mutableStateOf(false) }
 
             AlertDialog(
                 onDismissRequest = { showAddDeviceDialog = false },
@@ -1454,35 +1503,155 @@ fun AlarmDashboard(
                 shape = RoundedCornerShape(28.dp),
                 title = {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                        Text("إضافة جهاز ESP32 جديد", color = MithaqTokens.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MithaqTokens.PrimaryBlue.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(20.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("إضافة جهاز جديد", color = MithaqTokens.PrimaryText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                Text("ربط جهاز ESP32 بجهازك", color = MithaqTokens.SecondaryText, fontSize = 10.sp)
+                            }
+                        }
                     }
                 },
                 text = {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                        Column(verticalArrangement = Arrangement.spacedBy(MithaqTokens.SpacingS)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        ) {
                             OutlinedTextField(
                                 value = newName,
                                 onValueChange = { newName = it },
                                 label = { Text("اسم الجهاز (مثال: المستودع)", fontSize = 11.sp) },
+                                leadingIcon = { Icon(Icons.Default.Security, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(18.dp)) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
-                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
+                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp),
+                                shape = RoundedCornerShape(14.dp)
                             )
+
+                            LiquidGlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                customBorderColor = MithaqTokens.PrimaryBlue.copy(alpha = 0.35f),
+                                elevation = 0.dp
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("اكتشاف عنوان الجهاز", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MithaqTokens.PrimaryText)
+                                        FilledTonalButton(
+                                            onClick = {
+                                                addScanMessage = "جاري البحث في الشبكة..."
+                                                addScanFound = false
+                                                coroutineScope.launch {
+                                                    val foundIp = scanForEsp32()
+                                                    if (foundIp != null) {
+                                                        newHost = foundIp
+                                                        addScanFound = true
+                                                        addScanMessage = "تم العثور على الجهاز: $foundIp"
+                                                    } else {
+                                                        addScanFound = false
+                                                        addScanMessage = "لم يتم العثور على الجهاز؛ أدخل عنوان IP يدويًا"
+                                                    }
+                                                }
+                                            },
+                                            enabled = !isScanning,
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = MithaqTokens.PrimaryBlue.copy(alpha = 0.14f))
+                                        ) {
+                                            if (isScanning) {
+                                                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp, color = MithaqTokens.PrimaryBlue)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("جاري البحث", fontSize = 10.sp, color = MithaqTokens.PrimaryText)
+                                            } else {
+                                                Icon(Icons.Default.Search, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("بحث تلقائي", fontSize = 10.sp, color = MithaqTokens.PrimaryText)
+                                            }
+                                        }
+                                    }
+
+                                    if (addScanMessage.isNotBlank()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background((if (addScanFound) MithaqTokens.Success else MithaqTokens.Warning).copy(alpha = 0.10f))
+                                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (addScanFound) MithaqTokens.Success else MithaqTokens.Warning)
+                                            )
+                                            Spacer(Modifier.width(7.dp))
+                                            Text(
+                                                addScanMessage,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (addScanFound) MithaqTokens.Success else MithaqTokens.SecondaryText,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             OutlinedTextField(
                                 value = newHost,
                                 onValueChange = { newHost = it },
                                 label = { Text("عنوان IP", fontSize = 11.sp) },
+                                leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(18.dp)) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
-                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
+                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp),
+                                shape = RoundedCornerShape(14.dp)
                             )
                             OutlinedTextField(
                                 value = newToken,
                                 onValueChange = { newToken = it },
                                 label = { Text("كلمة المرور (Token)", fontSize = 11.sp) },
+                                leadingIcon = { Icon(Icons.Default.VpnKey, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(18.dp)) },
+                                trailingIcon = {
+                                    IconButton(onClick = { newPasswordVisible = !newPasswordVisible }) {
+                                        Icon(
+                                            if (newPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                            contentDescription = null,
+                                            tint = MithaqTokens.SecondaryText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (newPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
-                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
+                                textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp),
+                                shape = RoundedCornerShape(14.dp)
                             )
                         }
                     }
@@ -1502,6 +1671,8 @@ fun AlarmDashboard(
                                 addLog("تم إضافة الجهاز: ${newDev.name}", LogType.SUCCESS)
                             }
                         },
+                        enabled = newName.isNotBlank() && newHost.isNotBlank() && newToken.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
                     ) {
                         Text("حفظ وإضافة", color = MithaqTokens.White, fontWeight = FontWeight.Bold)
@@ -1784,14 +1955,17 @@ fun AlarmDashboard(
 }
 
 @Composable
-fun HeaderBrand() {
+fun HeaderBrand(
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(end = 6.dp)
+        modifier = modifier.padding(end = if (compact) 2.dp else 6.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(if (compact) 34.dp else 38.dp)
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
@@ -1804,23 +1978,26 @@ fun HeaderBrand() {
                 Icons.Default.Security,
                 contentDescription = null,
                 tint = MithaqTokens.White,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(if (compact) 18.dp else 20.dp)
             )
         }
-        Spacer(Modifier.width(10.dp))
-        Column {
+        Spacer(Modifier.width(if (compact) 7.dp else 10.dp))
+        Column(modifier = Modifier.weight(1f, fill = false)) {
             Text(
                 "نظام الحماية الذكي",
-                fontSize = 14.sp,
+                fontSize = if (compact) 12.sp else 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = MithaqTokens.PrimaryText
+                color = MithaqTokens.PrimaryText,
+                maxLines = 1
             )
-            Text(
-                "ESP32 SECURITY HUB",
-                fontSize = 8.sp,
-                color = MithaqTokens.PrimaryBlue,
-                fontWeight = FontWeight.Bold
-            )
+            if (!compact) {
+                Text(
+                    "ESP32 SECURITY HUB",
+                    fontSize = 8.sp,
+                    color = MithaqTokens.PrimaryBlue,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }
