@@ -394,7 +394,7 @@ fun AlarmDashboard(
     // Ultra Fast & 100% Guaranteed Parallel Subnet & UDP Discovery Scanner
     suspend fun scanForEsp32() {
         isScanning = true
-        addLog("جاري البحث الفائق التوازي عن ESP32...", LogType.INFO)
+        addLog("جاري البحث عن الحساس...", LogType.INFO)
 
         val foundIp = withContext(Dispatchers.IO) {
             var discoveredIp: String? = null
@@ -499,14 +499,16 @@ fun AlarmDashboard(
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 720.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isCompact = maxWidth < 400.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 720.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = if (isCompact) 10.dp else 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             // Liquid Glass Header Pill Bar
             LiquidGlassCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -514,74 +516,76 @@ fun AlarmDashboard(
                 shape = RoundedCornerShape(MithaqTokens.CornerRadiusPill),
                 elevation = MithaqTokens.ElevationLow
             ) {
-                Row(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = if (isCompact) 10.dp else 16.dp, vertical = 8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        colors = listOf(MithaqTokens.PrimaryBlue, MithaqTokens.SecondaryBlue)
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
+                    val compactHeader = maxWidth < 360.dp
+                    if (compactHeader) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                Icons.Default.Security,
-                                contentDescription = null,
-                                tint = MithaqTokens.White,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                HeaderBrand()
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    IconButton(
+                                        onClick = { showSettingsDialog = true },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MithaqTokens.PrimaryBlue)
+                                    ) {
+                                        Icon(Icons.Default.Settings, contentDescription = "الإعدادات", tint = MithaqTokens.White, modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { showAddDeviceDialog = true },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFE2E8F0).copy(alpha = 0.95f))
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = "إضافة جهاز", tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(19.dp))
+                                    }
+                                }
+                            }
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                "نظام الحماية الذكي",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MithaqTokens.PrimaryText
-                            )
-                            Text(
-                                "ESP32 SECURITY HUB",
-                                fontSize = 9.sp,
-                                color = MithaqTokens.PrimaryBlue,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // Settings Action Button
-                        Button(
-                            onClick = { showSettingsDialog = true },
-                            shape = RoundedCornerShape(MithaqTokens.CornerRadiusPill),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            modifier = Modifier.height(36.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(15.dp), tint = MithaqTokens.White)
-                            Spacer(Modifier.width(4.dp))
-                            Text("الإعدادات", fontSize = 12.sp, color = MithaqTokens.White, fontWeight = FontWeight.Bold)
-                        }
-
-                        // Add Device Button
-                        Button(
-                            onClick = { showAddDeviceDialog = true },
-                            shape = RoundedCornerShape(MithaqTokens.CornerRadiusPill),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier.height(36.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE2E8F0).copy(alpha = 0.85f))
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp), tint = MithaqTokens.PrimaryBlue)
-                            Spacer(Modifier.width(3.dp))
-                            Text("إضافة", fontSize = 12.sp, color = MithaqTokens.PrimaryText, fontWeight = FontWeight.Bold)
+                            HeaderBrand()
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { showSettingsDialog = true },
+                                    shape = RoundedCornerShape(MithaqTokens.CornerRadiusPill),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(36.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
+                                ) {
+                                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(15.dp), tint = MithaqTokens.White)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("الإعدادات", fontSize = 12.sp, color = MithaqTokens.White, fontWeight = FontWeight.Bold)
+                                }
+                                Button(
+                                    onClick = { showAddDeviceDialog = true },
+                                    shape = RoundedCornerShape(MithaqTokens.CornerRadiusPill),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(36.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE2E8F0).copy(alpha = 0.85f))
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp), tint = MithaqTokens.PrimaryBlue)
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("إضافة", fontSize = 12.sp, color = MithaqTokens.PrimaryText, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                 }
@@ -864,72 +868,77 @@ fun AlarmDashboard(
                 customBorderColor = MithaqTokens.Error.copy(alpha = 0.6f),
                 shape = RoundedCornerShape(20.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MithaqTokens.Error.copy(alpha = 0.15f)),
-                            contentAlignment = Alignment.Center
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val compactBuzzer = maxWidth < 380.dp
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(if (compactBuzzer) 12.dp else 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = null,
-                                tint = MithaqTokens.Error,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                "الزمور اليدوي المباشر",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = MithaqTokens.PrimaryText
-                            )
-                            Text(
-                                "اختبار الزمور على دبابيس ESP32 (Pin 21)",
-                                fontSize = 10.sp,
-                                color = MithaqTokens.SecondaryText
-                            )
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                onCommand("BUZZER_ON")
-                                addLog("تشغيل الزمور يدوياً", LogType.ERROR)
-                            },
-                            enabled = monitoring && isAuthenticated,
-                            modifier = Modifier.height(38.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.Error)
-                        ) {
-                            Text("تشغيل", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MithaqTokens.White)
+                            Box(
+                                modifier = Modifier
+                                    .size(if (compactBuzzer) 36.dp else 40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MithaqTokens.Error.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = null,
+                                    tint = MithaqTokens.Error,
+                                    modifier = Modifier.size(if (compactBuzzer) 18.dp else 20.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "الزمور اليدوي المباشر",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (compactBuzzer) 13.sp else 14.sp,
+                                    color = MithaqTokens.PrimaryText
+                                )
+                                Text(
+                                    "اختبار الزمور على Pin 21",
+                                    fontSize = 9.sp,
+                                    color = MithaqTokens.SecondaryText
+                                )
+                            }
                         }
 
-                        OutlinedButton(
-                            onClick = {
-                                onCommand("BUZZER_OFF")
-                                addLog("إيقاف الزمور اليدوي", LogType.SUCCESS)
-                            },
-                            enabled = monitoring && isAuthenticated,
-                            modifier = Modifier.height(38.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MithaqTokens.Success),
-                            border = BorderStroke(MithaqTokens.BorderWidthThin, MithaqTokens.Success)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("إيقاف", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Button(
+                                onClick = {
+                                    onCommand("BUZZER_ON")
+                                    addLog("تشغيل الزمور يدوياً", LogType.ERROR)
+                                },
+                                enabled = monitoring && isAuthenticated,
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.Error)
+                            ) {
+                                Text("تشغيل", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MithaqTokens.White)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onCommand("BUZZER_OFF")
+                                    addLog("إيقاف الزمور اليدوي", LogType.SUCCESS)
+                                },
+                                enabled = monitoring && isAuthenticated,
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MithaqTokens.Success),
+                                border = BorderStroke(MithaqTokens.BorderWidthThin, MithaqTokens.Success)
+                            ) {
+                                Text("إيقاف", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -1028,6 +1037,7 @@ fun AlarmDashboard(
             Text("ESP32 SECURITY HUB v3.0", color = MithaqTokens.SecondaryText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
         }
+        }
 
         // =========================================================================
         // FULL SYSTEM & ALARM SETTINGS DIALOG (إعدادات النظام والإنذار)
@@ -1051,7 +1061,9 @@ fun AlarmDashboard(
             AlertDialog(
                 onDismissRequest = { showSettingsDialog = false },
                 containerColor = Color(0xFFF8FAFC).copy(alpha = 0.95f),
-                modifier = Modifier.widthIn(max = 520.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp),
                 shape = RoundedCornerShape(28.dp),
                 title = {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -1438,6 +1450,7 @@ fun AlarmDashboard(
             AlertDialog(
                 onDismissRequest = { showAddDeviceDialog = false },
                 containerColor = Color(0xFFF8FAFC).copy(alpha = 0.95f),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp),
                 shape = RoundedCornerShape(28.dp),
                 title = {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -1451,6 +1464,7 @@ fun AlarmDashboard(
                                 value = newName,
                                 onValueChange = { newName = it },
                                 label = { Text("اسم الجهاز (مثال: المستودع)", fontSize = 11.sp) },
+                                modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
                             )
@@ -1458,6 +1472,7 @@ fun AlarmDashboard(
                                 value = newHost,
                                 onValueChange = { newHost = it },
                                 label = { Text("عنوان IP", fontSize = 11.sp) },
+                                modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
                             )
@@ -1465,6 +1480,7 @@ fun AlarmDashboard(
                                 value = newToken,
                                 onValueChange = { newToken = it },
                                 label = { Text("كلمة المرور (Token)", fontSize = 11.sp) },
+                                modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
                             )
@@ -1508,6 +1524,7 @@ fun AlarmDashboard(
             AlertDialog(
                 onDismissRequest = { editingDevice = null },
                 containerColor = Color(0xFFF8FAFC).copy(alpha = 0.95f),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp),
                 shape = RoundedCornerShape(28.dp),
                 title = {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -1521,6 +1538,7 @@ fun AlarmDashboard(
                                 value = editName,
                                 onValueChange = { editName = it },
                                 label = { Text("اسم الجهاز", fontSize = 11.sp) },
+                                modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
                             )
@@ -1528,6 +1546,7 @@ fun AlarmDashboard(
                                 value = editHost,
                                 onValueChange = { editHost = it },
                                 label = { Text("عنوان IP", fontSize = 11.sp) },
+                                modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
                             )
@@ -1535,6 +1554,7 @@ fun AlarmDashboard(
                                 value = editToken,
                                 onValueChange = { editToken = it },
                                 label = { Text("كلمة المرور (Token)", fontSize = 11.sp) },
+                                modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
                             )
@@ -1591,6 +1611,7 @@ fun AlarmDashboard(
             AlertDialog(
                 onDismissRequest = { showGuideDialog = false },
                 containerColor = Color(0xFFF8FAFC).copy(alpha = 0.95f),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 500.dp),
                 shape = RoundedCornerShape(28.dp),
                 title = {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -1603,7 +1624,12 @@ fun AlarmDashboard(
                 },
                 text = {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                        Column(verticalArrangement = Arrangement.spacedBy(MithaqTokens.SpacingS)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(MithaqTokens.SpacingS),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        ) {
                             GuideStepItem(
                                 step = "1",
                                 text = "عند تشغيل الـ ESP32 لأول مرة (أو إذا لم يجد شبكة محفوظة)، سيبث شبكة واي فاي خاصة به اسمها ....."
@@ -1753,6 +1779,48 @@ fun AlarmDashboard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun HeaderBrand() {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(end = 6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(MithaqTokens.PrimaryBlue, MithaqTokens.SecondaryBlue)
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Default.Security,
+                contentDescription = null,
+                tint = MithaqTokens.White,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(
+                "نظام الحماية الذكي",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = MithaqTokens.PrimaryText
+            )
+            Text(
+                "ESP32 SECURITY HUB",
+                fontSize = 8.sp,
+                color = MithaqTokens.PrimaryBlue,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

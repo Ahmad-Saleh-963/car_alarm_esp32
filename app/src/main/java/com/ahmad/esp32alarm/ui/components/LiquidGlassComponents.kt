@@ -142,14 +142,14 @@ fun LiquidGlassCard(
     )
 
     // Standardized translucent glass surface
-    val surfaceColor = Color(0xFFFFFFFF).copy(alpha = 0.82f)
+    val surfaceColor = Color(0xFFFFFFFF).copy(alpha = 0.88f)
 
     val defaultBorder = BorderStroke(
         MithaqTokens.BorderWidthThin,
         Brush.verticalGradient(
             listOf(
-                MithaqTokens.White.copy(alpha = 0.95f),
-                Color(0xFFCBD5E1).copy(alpha = 0.40f)
+                MithaqTokens.White.copy(alpha = 1f),
+                MithaqTokens.SecondaryBlue.copy(alpha = 0.32f)
             )
         )
     )
