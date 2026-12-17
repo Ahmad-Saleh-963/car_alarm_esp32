@@ -77,7 +77,6 @@ void updateWifiStatusLed() {
 void handleUdpDiscovery() {
   if (WiFi.status() != WL_CONNECTED) return;
 
-  // Listen for incoming discovery probe from phone
   int packetSize = udp.parsePacket();
   if (packetSize) {
     char packetBuffer[255];
@@ -90,7 +89,6 @@ void handleUdpDiscovery() {
     udp.endPacket();
   }
 
-  // Periodic UDP Broadcast every 2.5 seconds to 255.255.255.255
   unsigned long now = millis();
   if (now - lastUdpBroadcast >= 2500) {
     lastUdpBroadcast = now;
@@ -102,7 +100,7 @@ void handleUdpDiscovery() {
 }
 
 // ============================================
-// BUZZER CONTROL (Active HIGH logic: HIGH = ON, LOW = OFF)
+// BUZZER CONTROL (Active LOW Logic: LOW = ON, HIGH = OFF)
 // ============================================
 
 void updateBuzzer() {
@@ -110,13 +108,11 @@ void updateBuzzer() {
   bool shouldBeOn = manualBuzzerActive || motionBuzzerActive;
 
   if (shouldBeOn) {
-    digitalWrite(BUZZER_PIN, HIGH); // HIGH = ON for Active HIGH module
-    tone(BUZZER_PIN, 2500);         // 2.5kHz tone for passive buzzers
-    Serial.println("-> BUZZER PIN 21 = HIGH (BUZZER ON)");
+    digitalWrite(BUZZER_PIN, LOW); // LOW = ON for Active LOW buzzer/relay module
+    Serial.println("-> BUZZER PIN 21 = LOW (BUZZER RINGS ON)");
   } else {
-    noTone(BUZZER_PIN);
-    digitalWrite(BUZZER_PIN, LOW); // LOW = OFF for Active HIGH module
-    Serial.println("-> BUZZER PIN 21 = LOW (BUZZER OFF)");
+    digitalWrite(BUZZER_PIN, HIGH); // HIGH = OFF for Active LOW buzzer/relay module
+    Serial.println("-> BUZZER PIN 21 = HIGH (BUZZER STOPS OFF)");
   }
 }
 
@@ -353,7 +349,7 @@ void startConfigPortal() {
   // Fast blink status LED during Configuration Portal Mode
   while (true) {
     server.handleClient();
-    digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN)); // Blink LED
+    digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN));
     delay(250);
   }
 }
@@ -366,7 +362,7 @@ void setup() {
   Serial.begin(115200);
   pinMode(PIR_PIN, INPUT);
   pinMode(BUZZER_PIN, OUTPUT);
-  digitalWrite(BUZZER_PIN, LOW);
+  digitalWrite(BUZZER_PIN, HIGH); // Active LOW initial state: HIGH = OFF
 
   // Initialize Built-in Status LED (GPIO 2)
   pinMode(STATUS_LED_PIN, OUTPUT);
@@ -438,9 +434,9 @@ void loop() {
         prefs.remove("pass");
 
         digitalWrite(STATUS_LED_PIN, LOW);
-        digitalWrite(BUZZER_PIN, HIGH);
-        delay(300);
         digitalWrite(BUZZER_PIN, LOW);
+        delay(300);
+        digitalWrite(BUZZER_PIN, HIGH);
 
         ESP.restart();
       }
@@ -469,7 +465,7 @@ void loop() {
         updateBuzzer();
         createMotionEvent();
       }
-      Serial.println("MOTION STARTED -> Pin 21 = HIGH (Alarm Ringing)");
+      Serial.println("MOTION STARTED -> Pin 21 = LOW (Active LOW Alarm Ringing)");
     } else if (!detected && motionActive) {
       motionActive = false;
       notifyMotionEnded();
