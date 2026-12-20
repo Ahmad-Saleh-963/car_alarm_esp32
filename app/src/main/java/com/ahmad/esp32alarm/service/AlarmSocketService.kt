@@ -84,6 +84,7 @@ class AlarmSocketService : Service() {
     private var heartbeatTask: Runnable? = null
     private var connectionGeneration = 0
     private var lastAuthTime = 0L
+    private var motionNotificationId: Int? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -133,6 +134,7 @@ class AlarmSocketService : Service() {
         } else {
             val saved = securePreferences.load()
             if (saved == null) {
+                saveMonitoringState(false, connected = false, auth = false)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -141,6 +143,7 @@ class AlarmSocketService : Service() {
         }
 
         if (!isValidHost(host) || token.isBlank()) {
+            saveMonitoringState(false, connected = false, auth = false)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -582,10 +585,15 @@ class AlarmSocketService : Service() {
             }
             alarmMediaPlayer = null
 
+            motionNotificationId?.let { notificationId ->
+                NotificationManagerCompat.from(this).cancel(notificationId)
+            }
+            motionNotificationId = null
+
             getSharedPreferences("service_state", MODE_PRIVATE)
-                .edit {
-                    putBoolean("motion_alert_active", false)
-                }
+                .edit()
+                .putBoolean("motion_alert_active", false)
+                .apply()
 
             Log.i(TAG, "Alarm siren stopped.")
         } catch (e: Exception) {
@@ -639,7 +647,6 @@ class AlarmSocketService : Service() {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
-            .setOngoing(true)
             .setSound(null)
             .setDefaults(0)
             .setContentIntent(fullScreenPendingIntent)
@@ -648,6 +655,10 @@ class AlarmSocketService : Service() {
             .build()
 
         val id = 2000 + (eventId.hashCode() and 0x7FFFFFFF) % 100000
+        motionNotificationId?.let { previousId ->
+            NotificationManagerCompat.from(this).cancel(previousId)
+        }
+        motionNotificationId = id
 
         return try {
             manager.notify(id, notification)
@@ -758,7 +769,6 @@ class AlarmSocketService : Service() {
     override fun onDestroy() {
         running = false
         authenticated = false
-        saveMonitoringState(false, connected = false, auth = false)
         stopSirenSound()
 
         handler.post {

@@ -12,21 +12,6 @@ object AutoStartHelper {
 
     private const val TAG = "AutoStartHelper"
 
-    fun isAutoStartSupported(): Boolean {
-        val manufacturer = Build.MANUFACTURER.lowercase()
-        return manufacturer.contains("xiaomi") ||
-                manufacturer.contains("redmi") ||
-                manufacturer.contains("poco") ||
-                manufacturer.contains("huawei") ||
-                manufacturer.contains("honor") ||
-                manufacturer.contains("oppo") ||
-                manufacturer.contains("realme") ||
-                manufacturer.contains("vivo") ||
-                manufacturer.contains("oneplus") ||
-                manufacturer.contains("samsung") ||
-                manufacturer.contains("asus")
-    }
-
     fun openAutoStartSettings(context: Context): Boolean {
         val manufacturer = Build.MANUFACTURER.lowercase()
 

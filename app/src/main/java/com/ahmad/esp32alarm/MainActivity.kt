@@ -2,7 +2,6 @@ package com.ahmad.esp32alarm
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -14,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -54,7 +54,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AccessAlarm
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.LockOpen
@@ -1022,14 +1021,9 @@ fun AlarmDashboard(
         // FULL SYSTEM & ALARM SETTINGS DIALOG (إعدادات النظام والإنذار)
         // =========================================================================
         if (showSettingsDialog) {
-            var isAutoStartConfigured by remember { mutableStateOf(devicePrefs.getBoolean("autostart_configured", false)) }
             val hasOverlay = Settings.canDrawOverlays(context)
-            val hasAutoStart = AutoStartHelper.isAutoStartSupported()
             val hasNotification =
                 Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val hasExactAlarm = Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms()
 
             val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             val isIgnoringBattery = powerManager.isIgnoringBatteryOptimizations(context.packageName)
@@ -1338,9 +1332,9 @@ fun AlarmDashboard(
                                 }
                             }
 
-                            // SECTION 3: 24/7 PERMISSIONS MANAGEMENT
+                            // SECTION 3: BACKGROUND OPERATION SETTINGS
                             Text(
-                                "🛡️ إدارة الصلاحيات وضمان التشغيل 24/7",
+                                "🛡️ إعدادات التشغيل في الخلفية",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 color = MithaqTokens.PrimaryBlue
@@ -1348,7 +1342,7 @@ fun AlarmDashboard(
 
                             PermissionStatusRow(
                                 title = "1. الإشعارات والتنبيهات 🔔",
-                                description = "ضرورية لتلقي التنبيهات الأمنية الفورية عند كشف حركة.",
+                                description = "تُظهر حالة الخدمة والتنبيهات؛ قد تختلف طريقة عرضها حسب إصدار Android.",
                                 isGranted = hasNotification,
                                 icon = Icons.Default.NotificationsActive,
                                 iconColor = MithaqTokens.PrimaryBlue,
@@ -1359,28 +1353,10 @@ fun AlarmDashboard(
                                 }
                             )
 
-                            if (Build.VERSION.SDK_INT >= 31) {
-                                PermissionStatusRow(
-                                    title = "2. ضبط المنبهات والتذكيرات الدقيقة ⏰",
-                                    description = "مطلوبة لإبقاء خدمة المراقبة دقيقة وتلقائية بالكامل.",
-                                    isGranted = hasExactAlarm,
-                                    icon = Icons.Default.AccessAlarm,
-                                    iconColor = MithaqTokens.Success,
-                                    onGrant = {
-                                        try {
-                                            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                                                data = "package:${context.packageName}".toUri()
-                                            }
-                                            context.startActivity(intent)
-                                        } catch (_: Exception) {}
-                                    }
-                                )
-                            }
-
                             if (Build.VERSION.SDK_INT >= 34) {
                                 PermissionStatusRow(
-                                    title = "3. إنذار ملء الشاشة 🚨",
-                                    description = "يسمح بإطلاق الشاشة الحمراء فوراً حتى عند قفل الموبايل.",
+                                    title = "2. إنذار ملء الشاشة 🚨",
+                                    description = "للإنذار الذي يفتح واجهة ملء الشاشة؛ لا يتحكم باستمرار اتصال الخدمة.",
                                     isGranted = hasFullScreenIntent,
                                     icon = Icons.Default.Warning,
                                     iconColor = MithaqTokens.Error,
@@ -1395,24 +1371,27 @@ fun AlarmDashboard(
                                 )
                             }
 
-                            if (hasAutoStart) {
-                                PermissionStatusRow(
-                                    title = "4. التشغيل التلقائي (Auto-Start) 🔄",
-                                    description = "منع هواتف (Xiaomi, Huawei, Oppo, Samsung) من قفل التطبيق بالخلفية.",
-                                    isGranted = isAutoStartConfigured,
-                                    icon = Icons.Default.PlayArrow,
-                                    iconColor = MithaqTokens.PrimaryBlue,
-                                    onGrant = {
-                                        devicePrefs.edit { putBoolean("autostart_configured", true) }
-                                        isAutoStartConfigured = true
-                                        AutoStartHelper.openAutoStartSettings(context)
+                            PermissionStatusRow(
+                                title = "3. السماح بالتشغيل في الخلفية 🔄",
+                                description = "على Tecno وInfinix وItel وغيرها: افتح إعدادات التطبيق ثم البطارية/بدء التشغيل، واسمح بالتشغيل التلقائي والخلفي واختر «دون قيود» إن وُجدت. تختلف الأسماء ولا يمكن للتطبيق التحقق من الاختيار.",
+                                isGranted = false,
+                                statusLabel = "تحقق يدويًا",
+                                icon = Icons.Default.PlayArrow,
+                                iconColor = MithaqTokens.PrimaryBlue,
+                                onGrant = {
+                                    if (!AutoStartHelper.openAutoStartSettings(context)) {
+                                        Toast.makeText(
+                                            context,
+                                            "تعذر فتح إعدادات التشغيل بالخلفية على هذا الجهاز.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
                                     }
-                                )
-                            }
+                                }
+                            )
 
                             PermissionStatusRow(
-                                title = "5. استثناء توفير البطارية 🔋",
-                                description = "يضمن استمرار الخدمة 24/7 دون أن يوقفها موفر الطاقة.",
+                                title = "4. استثناء توفير البطارية 🔋",
+                                description = "قد يقلل تقييد الخدمة أثناء الخمول؛ لا يمنع الإيقاف الإجباري أو قيود الشركة المصنّعة.",
                                 isGranted = isIgnoringBattery,
                                 icon = Icons.Default.BatteryChargingFull,
                                 iconColor = MithaqTokens.Warning,
@@ -1427,7 +1406,7 @@ fun AlarmDashboard(
                             )
 
                             PermissionStatusRow(
-                                title = "6. الظهور فوق التطبيقات 🪟",
+                                title = "5. الظهور فوق التطبيقات 🪟",
                                 description = "يسمح بفتح نافذة التحذير فوق أي تطبيق آخر مفعل.",
                                 isGranted = hasOverlay,
                                 icon = Icons.Default.SystemUpdate,
@@ -1975,6 +1954,7 @@ fun PermissionStatusRow(
     title: String,
     description: String,
     isGranted: Boolean,
+    statusLabel: String? = null,
     icon: ImageVector,
     iconColor: Color,
     onGrant: () -> Unit
@@ -2018,7 +1998,7 @@ fun PermissionStatusRow(
                     color = if (isGranted) MithaqTokens.Success.copy(alpha = 0.15f) else MithaqTokens.Error.copy(alpha = 0.15f)
                 ) {
                     Text(
-                        text = if (isGranted) "مفعلة ✅" else "منح الإذن ⚡",
+                        text = statusLabel ?: if (isGranted) "مفعلة ✅" else "منح الإذن ⚡",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (isGranted) MithaqTokens.Success else MithaqTokens.Error,
