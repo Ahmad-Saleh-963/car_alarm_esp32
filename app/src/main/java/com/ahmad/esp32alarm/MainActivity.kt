@@ -134,6 +134,7 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 class MainActivity : ComponentActivity() {
 
@@ -269,9 +270,8 @@ data class LogEntry(
 
 private fun canShowMonitoringNotification(context: Context): Boolean {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return false
-    if (!manager.areNotificationsEnabled()) return false
-    return manager.getNotificationChannel(AlarmSocketService.CHANNEL_SERVICE)?.importance !=
-        NotificationManager.IMPORTANCE_NONE
+    return manager.areNotificationsEnabled() && manager.getNotificationChannel(AlarmSocketService.CHANNEL_SERVICE)?.importance !=
+            NotificationManager.IMPORTANCE_NONE
 }
 
 private fun isValidEspHost(value: String): Boolean {
@@ -469,7 +469,7 @@ fun AlarmDashboard(
                 addLog(currentStatus, logType)
                 lastStatus = currentStatus
             }
-            delay(500)
+            delay(500.milliseconds)
         }
     }
 
@@ -1615,7 +1615,7 @@ fun AlarmDashboard(
                             if (AutoStartHelper.isXiaomiDevice()) {
                                 PermissionStatusRow(
                                     title = "4. موفر البطارية Xiaomi (اختر: بدون قيود) ⚡",
-                                    description = "خاص بأجهزة Redmi / Xiaomi / Poco: يجب الدخول على موفر البطارية واختيار «بدون قيود» حتى لا تُقتل المراقبة عند إغلاق الشاشة.",
+                                    description = "خاص بأجهزة Redmi / Xiaomi / POCO: يجب الدخول على موفر البطارية واختيار «بدون قيود» حتى لا تُقتل المراقبة عند إغلاق الشاشة.",
                                     isGranted = false,
                                     statusLabel = "ضبط يدوي",
                                     icon = Icons.Default.BatteryChargingFull,
@@ -2072,7 +2072,7 @@ fun AlarmDashboard(
                             )
                             GuideStepItem(
                                 step = "2",
-                                text = "تتصل بهاتفك بهذه الشبكة (كلمة المرور: ahmadsaleh)، وتفتح المتصفح على العنوان 192.168.4.1."
+                                text = "تتصل بهاتفك بهذه الشبكة (كلمة المرور: Ahmadabad)، وتفتح المتصفح على العنوان 192.168.4.1."
                             )
                             GuideStepItem(
                                 step = "3",
