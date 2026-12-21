@@ -4,7 +4,8 @@
   - Dual WiFi: Saved credentials (NVS) -> Auto Fallback to AP Portal (192.168.4.1)
   - UDP Auto-Discovery Service on Port 4210
   - WebSocket Server on Port 81 with Token Authentication
-  - Hardware Control: Active Buzzer (GPIO 21), Motion/PIR (GPIO 27), Onboard LED (GPIO 2), Boot/Reset Button (GPIO 0)
+  - Hardware Control: Tone-capable passive buzzer (GPIO 21), Motion/PIR (GPIO 13), Onboard LED (GPIO 2), Boot/Reset Button (GPIO 0)
+  - Melodic tones require a passive buzzer; an active buzzer can only produce its fixed pitch
   - Long Press (3s) on GPIO 0 (BOOT button) to clear WiFi settings & enter AP setup mode ("حفظ الشبكة")
 */
 
@@ -16,7 +17,7 @@
 #include <WiFiUdp.h>
 
 #define BUZZER_PIN 21 // GPIO 21 for Buzzer
-#define PIR_PIN    27 // GPIO 27 for Motion Sensor / PIR
+#define PIR_PIN    13 // GPIO 13 for Motion Sensor / PIR (G13 on board)
 #define LED_PIN    2  // Onboard LED (GPIO 2)
 #define BUTTON_PIN 0  // BOOT/FLASH Button (GPIO 0) for Long Press Reset
 
@@ -42,6 +43,48 @@ bool buzzerMuted = false;
 bool manualBuzzerActive = false;
 bool autoBuzzerEnabled = true;
 
+enum BuzzerTuneId {
+  TUNE_BIRTHDAY,
+  TUNE_ARCADE,
+  TUNE_ALARM,
+  TUNE_CONTINUOUS,
+  TUNE_POLICE,
+  TUNE_DOUBLE_PULSE,
+  TUNE_COUNT
+};
+
+struct ToneNote {
+  uint16_t frequency;
+  uint16_t durationMs;
+};
+
+const ToneNote birthdayNotes[] = {
+  {262, 260}, {262, 140}, {294, 400}, {262, 400}, {349, 400}, {330, 650},
+  {262, 260}, {262, 140}, {294, 400}, {262, 400}, {392, 400}, {349, 650},
+  {262, 260}, {262, 140}, {523, 400}, {440, 400}, {349, 400}, {330, 400}, {294, 650},
+  {466, 260}, {466, 140}, {440, 400}, {349, 400}, {392, 400}, {349, 650}
+};
+const ToneNote arcadeNotes[] = {
+  {659, 180}, {784, 180}, {988, 280}, {784, 180}, {880, 180},
+  {698, 180}, {784, 360}, {0, 100}, {988, 180}, {1175, 180}, {1047, 360}
+};
+const ToneNote alarmNotes[] = {
+  {880, 280}, {0, 100}, {660, 280}, {0, 100}
+};
+const ToneNote policeNotes[] = {
+  {700, 500}, {1000, 500}
+};
+const ToneNote doublePulseNotes[] = {
+  {1200, 120}, {0, 100}, {1200, 120}, {0, 520}
+};
+
+uint8_t alarmTuneId = TUNE_ALARM;
+uint8_t manualTuneId = TUNE_ALARM;
+bool buzzerEngineActive = false;
+uint8_t buzzerEngineTuneId = TUNE_COUNT;
+uint8_t buzzerNoteIndex = 0;
+unsigned long buzzerNextNoteAt = 0;
+
 unsigned long bootTimestamp = 0;
 String bootId = "";
 unsigned long eventSequence = 0;
@@ -59,20 +102,105 @@ bool buttonWasPressed = false;
 const unsigned long LONG_PRESS_DURATION = 3000; // 3 seconds
 
 // ============================================
-// BUZZER CONTROL (Active HIGH Logic: HIGH = ON, LOW = OFF)
+// BUZZER CONTROL
 // ============================================
+
+const ToneNote* getTuneNotes(uint8_t tuneId, uint8_t &noteCount) {
+  switch (tuneId) {
+    case TUNE_BIRTHDAY:
+      noteCount = sizeof(birthdayNotes) / sizeof(birthdayNotes[0]);
+      return birthdayNotes;
+    case TUNE_ARCADE:
+      noteCount = sizeof(arcadeNotes) / sizeof(arcadeNotes[0]);
+      return arcadeNotes;
+    case TUNE_ALARM:
+      noteCount = sizeof(alarmNotes) / sizeof(alarmNotes[0]);
+      return alarmNotes;
+    case TUNE_POLICE:
+      noteCount = sizeof(policeNotes) / sizeof(policeNotes[0]);
+      return policeNotes;
+    case TUNE_DOUBLE_PULSE:
+      noteCount = sizeof(doublePulseNotes) / sizeof(doublePulseNotes[0]);
+      return doublePulseNotes;
+    default:
+      noteCount = 0;
+      return NULL;
+  }
+}
+
+bool parseTuneId(String tuneName, uint8_t &tuneId) {
+  tuneName.trim();
+  tuneName.toUpperCase();
+  if (tuneName == "BIRTHDAY") tuneId = TUNE_BIRTHDAY;
+  else if (tuneName == "ARCADE") tuneId = TUNE_ARCADE;
+  else if (tuneName == "ALARM") tuneId = TUNE_ALARM;
+  else if (tuneName == "CONTINUOUS") tuneId = TUNE_CONTINUOUS;
+  else if (tuneName == "POLICE") tuneId = TUNE_POLICE;
+  else if (tuneName == "DOUBLE_PULSE") tuneId = TUNE_DOUBLE_PULSE;
+  else return false;
+  return true;
+}
+
+void startBuzzerTune(uint8_t tuneId) {
+  manualTuneId = tuneId;
+  manualBuzzerActive = true;
+  noTone(BUZZER_PIN);
+  digitalWrite(BUZZER_PIN, LOW);
+  buzzerEngineActive = false;
+}
 
 void updateBuzzer() {
   bool motionBuzzerActive = armed && alarmTriggered && !buzzerMuted && autoBuzzerEnabled;
   bool shouldBeOn = manualBuzzerActive || motionBuzzerActive;
+  uint8_t targetTuneId = manualBuzzerActive ? manualTuneId : alarmTuneId;
 
-  if (shouldBeOn) {
-    digitalWrite(BUZZER_PIN, HIGH); // HIGH = ON for Buzzer Pin 21
-    Serial.println("-> BUZZER PIN 21 = HIGH (BUZZER RINGS ON)");
-  } else {
-    digitalWrite(BUZZER_PIN, LOW); // LOW = OFF for Buzzer Pin 21
-    Serial.println("-> BUZZER PIN 21 = LOW (BUZZER STOPS OFF)");
+  if (!shouldBeOn) {
+    if (buzzerEngineActive) {
+      noTone(BUZZER_PIN);
+      digitalWrite(BUZZER_PIN, LOW);
+      buzzerEngineActive = false;
+      buzzerEngineTuneId = TUNE_COUNT;
+    }
+    return;
   }
+
+  if (!buzzerEngineActive || buzzerEngineTuneId != targetTuneId) {
+    noTone(BUZZER_PIN);
+    digitalWrite(BUZZER_PIN, LOW);
+    buzzerEngineActive = true;
+    buzzerEngineTuneId = targetTuneId;
+    buzzerNoteIndex = 0;
+    buzzerNextNoteAt = 0;
+
+    if (targetTuneId == TUNE_CONTINUOUS) {
+      tone(BUZZER_PIN, 1200);
+      return;
+    }
+  }
+
+  if (targetTuneId == TUNE_CONTINUOUS) return;
+
+  unsigned long now = millis();
+  if (buzzerNextNoteAt != 0 && (long)(now - buzzerNextNoteAt) < 0) return;
+
+  uint8_t noteCount = 0;
+  const ToneNote* notes = getTuneNotes(targetTuneId, noteCount);
+  if (notes == NULL || noteCount == 0) {
+    noTone(BUZZER_PIN);
+    digitalWrite(BUZZER_PIN, LOW);
+    buzzerEngineActive = false;
+    return;
+  }
+
+  const ToneNote& note = notes[buzzerNoteIndex];
+  if (note.frequency == 0) {
+    noTone(BUZZER_PIN);
+    digitalWrite(BUZZER_PIN, LOW);
+  } else {
+    tone(BUZZER_PIN, note.frequency);
+  }
+  buzzerNextNoteAt = now + note.durationMs;
+  buzzerNoteIndex = (buzzerNoteIndex + 1) % noteCount;
 }
 
 // ============================================
@@ -198,6 +326,7 @@ void handleWebSocketEvent(uint8_t num, WStype_t type, uint8_t * payload, size_t 
         broadcastStatus();
 
       } else if (command == "BUZZER_ON") {
+        manualTuneId = alarmTuneId;
         manualBuzzerActive = true;
         updateBuzzer();
         String resp = "{\"event\":\"buzzer_on\"}";
@@ -208,6 +337,38 @@ void handleWebSocketEvent(uint8_t num, WStype_t type, uint8_t * payload, size_t 
         manualBuzzerActive = false;
         updateBuzzer();
         String resp = "{\"event\":\"buzzer_off\"}";
+        sendAuthenticated(resp);
+        broadcastStatus();
+
+      } else if (command.startsWith("SET_ALARM_TUNE:")) {
+        uint8_t tuneId;
+        if (parseTuneId(command.substring(15), tuneId)) {
+          alarmTuneId = tuneId;
+          prefs.putString("alarm_tune", command.substring(15));
+          if (manualBuzzerActive) manualTuneId = tuneId;
+          updateBuzzer();
+          String resp = "{\"event\":\"alarm_tune_set\"}";
+          sendAuthenticated(resp);
+        } else {
+          webSocket.sendTXT(num, "{\"event\":\"error\",\"message\":\"Invalid tune\"}");
+        }
+
+      } else if (command.startsWith("PLAY_TUNE:")) {
+        uint8_t tuneId;
+        if (parseTuneId(command.substring(10), tuneId)) {
+          startBuzzerTune(tuneId);
+          updateBuzzer();
+          String resp = "{\"event\":\"tune_started\"}";
+          sendAuthenticated(resp);
+          broadcastStatus();
+        } else {
+          webSocket.sendTXT(num, "{\"event\":\"error\",\"message\":\"Invalid tune\"}");
+        }
+
+      } else if (command == "STOP_TUNE") {
+        manualBuzzerActive = false;
+        updateBuzzer();
+        String resp = "{\"event\":\"tune_stopped\"}";
         sendAuthenticated(resp);
         broadcastStatus();
 
@@ -256,7 +417,7 @@ void checkMotionSensor() {
     unsigned long now = millis();
     if (now - lastMotionTriggerTime > MOTION_COOLDOWN) {
       lastMotionTriggerTime = now;
-      Serial.println("🚨 MOTION DETECTED ON PIR SENSOR (GPIO 27)!");
+      Serial.println("🚨 MOTION DETECTED ON PIR SENSOR (GPIO 13 / G13)!");
       alarmTriggered = true;
       buzzerMuted = false; // Reset silence override on new motion event
       updateBuzzer();
@@ -409,6 +570,8 @@ void setup() {
   appToken = prefs.getString("app_token", "ahmadsaleh");
   armed    = prefs.getBool("armed", false);
   autoBuzzerEnabled = prefs.getBool("auto_buzzer", true);
+  String savedAlarmTune = prefs.getString("alarm_tune", "ALARM");
+  parseTuneId(savedAlarmTune, alarmTuneId);
 
   bootTimestamp = millis();
   bootId = String(ESP.getEfuseMac(), HEX);
@@ -481,5 +644,6 @@ void loop() {
     digitalWrite(LED_PIN, HIGH);
   }
 
+  updateBuzzer();
   delay(5);
 }

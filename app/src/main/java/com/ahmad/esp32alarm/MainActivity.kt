@@ -1,5 +1,4 @@
 package com.ahmad.esp32alarm
-
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationManager
@@ -13,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -56,6 +56,8 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
@@ -115,6 +117,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import com.ahmad.esp32alarm.model.BuzzerTune
 import com.ahmad.esp32alarm.model.EspDevice
 import com.ahmad.esp32alarm.service.AlarmSocketService
 import com.ahmad.esp32alarm.storage.SecurePreferences
@@ -123,21 +126,14 @@ import com.ahmad.esp32alarm.ui.components.LiquidGlassCard
 import com.ahmad.esp32alarm.ui.theme.MithaqLiquidGlassTheme
 import com.ahmad.esp32alarm.ui.theme.MithaqTokens
 import com.ahmad.esp32alarm.utils.AutoStartHelper
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import com.ahmad.esp32alarm.utils.Esp32Discovery
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetSocketAddress
-import java.net.NetworkInterface
-import java.net.Socket
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.time.Duration.Companion.milliseconds
 
 class MainActivity : ComponentActivity() {
 
@@ -148,6 +144,24 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         securePreferences = SecurePreferences(this)
+        val serviceState = getSharedPreferences("service_state", MODE_PRIVATE)
+        if (serviceState.getBoolean("is_monitoring", false)) {
+            val savedCredentials = securePreferences.load()
+            if (savedCredentials != null) {
+                startMonitoring(
+                    savedCredentials.first,
+                    savedCredentials.second,
+                    AlarmSocketService.ACTION_ENSURE_CONNECTION
+                )
+            } else {
+                serviceState.edit {
+                    putBoolean("is_monitoring", false)
+                    putBoolean("is_connected", false)
+                    putBoolean("is_authenticated", false)
+                    putString("status", "بيانات الجهاز غير متاحة؛ أعد إضافته")
+                }
+            }
+        }
 
         val initialMotionAlert = intent?.getBooleanExtra("is_motion_alert", false) == true
         if (initialMotionAlert) {
@@ -190,16 +204,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startMonitoring(host: String, token: String) {
+    private fun startMonitoring(
+        host: String,
+        token: String,
+        action: String = AlarmSocketService.ACTION_START
+    ) {
         getSharedPreferences("service_state", MODE_PRIVATE).edit {
             putBoolean("is_monitoring", true)
         }
         val intent = Intent(this, AlarmSocketService::class.java).apply {
-            action = AlarmSocketService.ACTION_START
+            this.action = action
             putExtra(AlarmSocketService.EXTRA_HOST, host)
             putExtra(AlarmSocketService.EXTRA_TOKEN, token)
         }
-        ContextCompat.startForegroundService(this, intent)
+        try {
+            ContextCompat.startForegroundService(this, intent)
+        } catch (e: RuntimeException) {
+            Log.e("MainActivity", "Unable to start the ESP32 monitoring service", e)
+            getSharedPreferences("service_state", MODE_PRIVATE).edit {
+                putBoolean("is_monitoring", false)
+                putBoolean("is_connected", false)
+                putBoolean("is_authenticated", false)
+                putString("status", "تعذر بدء خدمة المراقبة")
+            }
+            Toast.makeText(
+                this,
+                "تعذر بدء المراقبة. افتح التطبيق واسمح بالإشعارات والتشغيل في الخلفية.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun stopMonitoring() {
@@ -234,6 +267,24 @@ data class LogEntry(
     val type: LogType = LogType.INFO
 )
 
+private fun canShowMonitoringNotification(context: Context): Boolean {
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+    if (!manager.areNotificationsEnabled()) return false
+    return manager.getNotificationChannel(AlarmSocketService.CHANNEL_SERVICE)?.importance !=
+        NotificationManager.IMPORTANCE_NONE
+}
+
+private fun isValidEspHost(value: String): Boolean {
+    val host = value.trim()
+    if (host.isEmpty() || host.length > 253 ||
+        !host.matches(Regex("^[A-Za-z0-9.-]+$")) ||
+        host.startsWith(".") || host.endsWith(".") || host.contains("..")
+    ) return false
+
+    val parts = host.split(".")
+    return !parts.all { it.toIntOrNull() != null } || parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }
+}
+
 @SuppressLint("BatteryLife", "UseKtx", "UnusedBoxWithConstraintsScope")
 @Composable
 fun AlarmDashboard(
@@ -246,26 +297,24 @@ fun AlarmDashboard(
     val serviceStatePrefs = remember { context.getSharedPreferences("service_state", Context.MODE_PRIVATE) }
     val coroutineScope = rememberCoroutineScope()
 
-    var devices by remember {
+    var devices by remember { mutableStateOf(securePrefs.loadDevices()) }
+    val activeCredentials = remember { securePrefs.load() }
+    var selectedDevice by remember {
         mutableStateOf(
-            securePrefs.loadDevices().let { loaded ->
-                loaded.ifEmpty {
-                    val defaultDev =
-                        EspDevice(name = "جهاز رئيسي", host = "192.168.1.50", token = "ahmadsaleh")
-                    securePrefs.saveDevices(listOf(defaultDev))
-                    listOf(defaultDev)
-                }
-            }
+            devices.firstOrNull {
+                activeCredentials?.let { credentials ->
+                    it.host == credentials.first && it.token == credentials.second
+                } == true
+            } ?: devices.firstOrNull()
         )
     }
-    var selectedDevice by remember { mutableStateOf(devices.firstOrNull()) }
 
     // PER-DEVICE PREFERENCES SCOPING
     val deviceKey = selectedDevice?.id ?: "default_device"
     val devicePrefs = remember(deviceKey) { context.getSharedPreferences("settings_$deviceKey", Context.MODE_PRIVATE) }
 
-    var hostInput by remember { mutableStateOf(selectedDevice?.host ?: "192.168.1.50") }
-    var tokenInput by remember { mutableStateOf(selectedDevice?.token ?: "ahmadsaleh") }
+    var hostInput by remember { mutableStateOf(selectedDevice?.host.orEmpty()) }
+    var tokenInput by remember { mutableStateOf(selectedDevice?.token.orEmpty()) }
     var passwordVisible by remember { mutableStateOf(false) }
     var isScanning by remember { mutableStateOf(false) }
     var scanStatusMessage by remember { mutableStateOf("") }
@@ -274,9 +323,13 @@ fun AlarmDashboard(
     var showGuideDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var editingDevice by remember { mutableStateOf<EspDevice?>(null) }
+    var devicePendingDeletion by remember { mutableStateOf<EspDevice?>(null) }
 
     var currentSoundType by remember { mutableStateOf(devicePrefs.getString("alarm_sound_type", "DEFAULT") ?: "DEFAULT") }
     var customSoundName by remember { mutableStateOf(devicePrefs.getString("alarm_custom_name", "غير محدد") ?: "غير محدد") }
+    var selectedBuzzerTune by remember {
+        mutableStateOf(BuzzerTune.fromId(devicePrefs.getString("esp_buzzer_tune", BuzzerTune.ALARM.id)))
+    }
     var autoBuzzerState by remember { mutableStateOf(devicePrefs.getBoolean("auto_buzzer", true)) }
     var showLogsState by remember { mutableStateOf(devicePrefs.getBoolean("show_activity_logs", true)) }
 
@@ -284,6 +337,7 @@ fun AlarmDashboard(
     LaunchedEffect(deviceKey) {
         currentSoundType = devicePrefs.getString("alarm_sound_type", "DEFAULT") ?: "DEFAULT"
         customSoundName = devicePrefs.getString("alarm_custom_name", "غير محدد") ?: "غير محدد"
+        selectedBuzzerTune = BuzzerTune.fromId(devicePrefs.getString("esp_buzzer_tune", BuzzerTune.ALARM.id))
         autoBuzzerState = devicePrefs.getBoolean("auto_buzzer", true)
         showLogsState = devicePrefs.getBoolean("show_activity_logs", true)
         selectedDevice?.let {
@@ -317,9 +371,36 @@ fun AlarmDashboard(
     var showEmergencyAlert by remember { mutableStateOf(serviceStatePrefs.getBoolean("motion_alert_active", false)) }
     var isArmed by remember { mutableStateOf(serviceStatePrefs.getBoolean("is_armed", false)) }
 
+    LaunchedEffect(isAuthenticated, monitoring, deviceKey, selectedBuzzerTune) {
+        if (monitoring && isAuthenticated) {
+            onCommand("SET_ALARM_TUNE:${selectedBuzzerTune.id}")
+        }
+    }
+
     fun addLog(message: String, type: LogType = LogType.INFO) {
         val timestamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         activityLogs = (listOf(LogEntry(timestamp, message, type)) + activityLogs).take(5)
+    }
+
+    fun persistDeviceList(updated: List<EspDevice>): Boolean {
+        return try {
+            securePrefs.saveDevices(updated)
+            devices = updated
+            true
+        } catch (_: IllegalStateException) {
+            Toast.makeText(context, "تعذر حفظ قائمة الأجهزة؛ تحقق من مساحة التخزين وأعد المحاولة.", Toast.LENGTH_LONG).show()
+            false
+        }
+    }
+
+    fun persistActiveCredentials(host: String, token: String): Boolean {
+        return try {
+            securePrefs.save(host, token)
+            true
+        } catch (_: IllegalStateException) {
+            Toast.makeText(context, "تعذر حفظ بيانات الاتصال المشفرة.", Toast.LENGTH_LONG).show()
+            false
+        }
     }
 
     fun setArmedState(targetArmed: Boolean) {
@@ -388,81 +469,82 @@ fun AlarmDashboard(
                 addLog(currentStatus, logType)
                 lastStatus = currentStatus
             }
-            delay(50.milliseconds)
+            delay(500)
         }
     }
 
-    // Ultra Fast & 100% Guaranteed Parallel Subnet & UDP Discovery Channel
     suspend fun scanForEsp32(): String? {
+        if (isScanning) return null
         isScanning = true
         scanStatusMessage = "جاري البحث في الشبكة..."
         scanFoundIp = false
         addLog("جاري البحث عن الحساس...", LogType.INFO)
 
-        val foundIp = withContext(Dispatchers.IO) {
-            var discoveredIp: String? = null
-
-            // 1. Send UDP probe & Listen on port 4210
-            try {
-                val udpSocket = DatagramSocket(4210).apply {
-                    soTimeout = 400
-                    broadcast = true
-                }
-                val probeMsg = "DISCOVER_ESP32_ALARM".toByteArray()
-                val broadcastAddr = java.net.InetAddress.getByName("255.255.255.255")
-                val probePacket = DatagramPacket(probeMsg, probeMsg.size, broadcastAddr, 4210)
-                udpSocket.send(probePacket)
-
-                val buffer = ByteArray(256)
-                val packet = DatagramPacket(buffer, buffer.size)
-                udpSocket.receive(packet)
-                val message = String(packet.data, 0, packet.length)
-                if (message.contains("ESP32_ALARM_DISCOVERY")) {
-                    discoveredIp = packet.address.hostAddress
-                }
-                udpSocket.close()
-            } catch (_: Exception) {}
-
-            if (discoveredIp != null) return@withContext discoveredIp
-
-            // 2. Parallel Fast Coroutine Subnet Scan across all 254 IPs
-            val subnet = getLocalSubnet() ?: "192.168.1"
-            val jobs = (1..254).map { i ->
-                async(Dispatchers.IO) {
-                    try {
-                        val socket = Socket()
-                        socket.connect(InetSocketAddress("$subnet.$i", 81), 180)
-                        socket.close()
-                        "$subnet.$i"
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
+        try {
+            val foundIp = Esp32Discovery.find(context)
+            if (foundIp != null) {
+                scanFoundIp = true
+                scanStatusMessage = "تم العثور على الجهاز: $foundIp"
+                addLog("🎯 تم اكتشاف ESP32 تلقائياً: $foundIp", LogType.ESP_DISCOVERED)
+            } else {
+                scanStatusMessage = "لم يُعثر عليه في شبكة Wi-Fi الحالية؛ تحقق من الشبكة أو أدخل IP يدويًا"
+                addLog("لم يتم اكتشاف ESP32 على الشبكة المحلية", LogType.WARNING)
             }
-
-            val results = jobs.awaitAll().filterNotNull()
-            results.firstOrNull()
+            return foundIp
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            scanStatusMessage = "تعذر البحث على الشبكة: ${e.localizedMessage ?: "خطأ في الاتصال"}"
+            addLog(scanStatusMessage, LogType.ERROR)
+            return null
+        } catch (_: SecurityException) {
+            scanStatusMessage = "التطبيق غير مسموح له بالبحث على الشبكة المحلية"
+            addLog(scanStatusMessage, LogType.ERROR)
+            return null
+        } finally {
+            isScanning = false
         }
-
-        isScanning = false
-        if (foundIp != null) {
-            scanFoundIp = true
-            scanStatusMessage = "تم العثور على الجهاز: $foundIp"
-            addLog("🎯 تم اكتشاف ESP32 تلقائياً: $foundIp", LogType.ESP_DISCOVERED)
-        } else {
-            scanStatusMessage = "لم يتم العثور على الجهاز، يمكنك إدخال IP يدويًا"
-            addLog("⚠️ لم يتم العثور تلقائياً، أدخل IP يدوياً.", LogType.WARNING)
-        }
-        return foundIp
     }
 
     fun startService() {
-        if (hostInput.isBlank() || tokenInput.isBlank()) return
+        val host = hostInput.trim()
+        val token = tokenInput.trim()
+        if (!isValidEspHost(host) || token.isBlank()) {
+            Toast.makeText(context, "أدخل عنوان IP أو اسم مضيف صالحًا وكلمة مرور الجهاز.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!canShowMonitoringNotification(context)) {
+            Toast.makeText(
+                context,
+                "فعّل إشعارات التطبيق أولاً ليبقى إشعار المراقبة ظاهرًا.",
+                Toast.LENGTH_LONG
+            ).show()
+            context.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            )
+            return
+        }
+
+        selectedDevice?.let { current ->
+            if (current.host != host || current.token != token) {
+                val updatedDevice = current.copy(host = host, token = token)
+                val updatedList = devices.map { if (it.id == current.id) updatedDevice else it }
+                if (!persistDeviceList(updatedList)) return
+                selectedDevice = updatedDevice
+            }
+        } ?: run {
+            val newDevice = EspDevice(name = "جهاز ESP32", host = host, token = token)
+            if (!persistDeviceList(devices + newDevice)) return
+            selectedDevice = newDevice
+        }
+        if (!persistActiveCredentials(host, token)) return
+
         devicePrefs.edit { putBoolean("is_monitoring", true) }
         serviceStatePrefs.edit { putBoolean("is_monitoring", true) }
-        onStart(hostInput.trim(), tokenInput.trim())
+        onStart(host, token)
         monitoring = true
-        addLog("بدء المراقبة للـ ESP32: $hostInput", LogType.INFO)
+        addLog("بدء المراقبة للـ ESP32: $host", LogType.INFO)
     }
 
     fun stopServiceManually() {
@@ -481,10 +563,69 @@ fun AlarmDashboard(
         addLog("تم إيقاف المراقبة يدوياً", LogType.WARNING)
     }
 
+    fun activateDevice(device: EspDevice) {
+        if (!persistActiveCredentials(device.host, device.token)) return
+        selectedDevice = device
+        hostInput = device.host
+        tokenInput = device.token
+        if (monitoring) {
+            isConnected = false
+            isAuthenticated = false
+            serviceStatus = "جاري الاتصال بـ ${device.name}..."
+            serviceStatePrefs.edit {
+                putBoolean("is_connected", false)
+                putBoolean("is_authenticated", false)
+            }
+            onStart(device.host, device.token)
+            addLog("تبديل الاتصال إلى ${device.name}", LogType.INFO)
+        }
+    }
+
+    fun deleteDevice(device: EspDevice) {
+        val wasSelected = selectedDevice?.id == device.id
+        val updated = devices.filterNot { it.id == device.id }
+        if (!persistDeviceList(updated)) return
+
+        if (wasSelected) {
+            val nextDevice = updated.firstOrNull()
+            selectedDevice = nextDevice
+            if (nextDevice == null) {
+                hostInput = ""
+                tokenInput = ""
+                securePrefs.clearActive()
+                if (monitoring) stopServiceManually()
+            } else {
+                hostInput = nextDevice.host
+                tokenInput = nextDevice.token
+                persistActiveCredentials(nextDevice.host, nextDevice.token)
+                if (monitoring) {
+                    isConnected = false
+                    isAuthenticated = false
+                    serviceStatePrefs.edit {
+                        putBoolean("is_connected", false)
+                        putBoolean("is_authenticated", false)
+                    }
+                    onStart(nextDevice.host, nextDevice.token)
+                }
+            }
+        }
+        devicePendingDeletion = null
+        editingDevice = null
+        addLog("تم حذف الجهاز: ${device.name}", LogType.WARNING)
+    }
+
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startService()
+        if (granted) {
+            startService()
+        } else {
+            Toast.makeText(
+                context,
+                "يلزم السماح بالإشعارات لعرض حالة المراقبة الدائمة.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     val statusColor by animateColorAsState(
@@ -576,13 +717,11 @@ fun AlarmDashboard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(devices) { dev ->
+                    items(devices, key = { it.id }) { dev ->
                         val isSelected = selectedDevice?.id == dev.id
                         LiquidGlassCard(
                             onClick = {
-                                selectedDevice = dev
-                                hostInput = dev.host
-                                tokenInput = dev.token
+                                activateDevice(dev)
                             },
                             shape = RoundedCornerShape(16.dp),
                             customBorderColor = if (isSelected) MithaqTokens.PrimaryBlue else null,
@@ -596,10 +735,16 @@ fun AlarmDashboard(
                                     modifier = Modifier
                                         .size(9.dp)
                                         .clip(CircleShape)
-                                        .background(if (isSelected && isAuthenticated) MithaqTokens.Success else MithaqTokens.MutedText)
+                                        .background(
+                                            when {
+                                                isSelected && isAuthenticated -> MithaqTokens.Success
+                                                isSelected && monitoring -> MithaqTokens.Warning
+                                                else -> MithaqTokens.MutedText
+                                            }
+                                        )
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         dev.name,
                                         fontSize = 13.sp,
@@ -612,10 +757,41 @@ fun AlarmDashboard(
                                         color = MithaqTokens.SecondaryText
                                     )
                                 }
+                                IconButton(
+                                    onClick = { editingDevice = dev },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "تعديل ${dev.name}",
+                                        tint = MithaqTokens.PrimaryBlue,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { devicePendingDeletion = dev },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "حذف ${dev.name}",
+                                        tint = MithaqTokens.Error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            } else {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "أضف جهاز ESP32 لبدء المراقبة وإدارة اتصالاتك.",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    color = MithaqTokens.SecondaryText,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
+                )
             }
 
             Spacer(Modifier.height(14.dp))
@@ -840,83 +1016,110 @@ fun AlarmDashboard(
 
             Spacer(Modifier.height(14.dp))
 
-            // Manual Buzzer Control Card (Pin 21 Instant Trigger)
+            // ESP32 Buzzer Tune Control
             LiquidGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                customBorderColor = MithaqTokens.Error.copy(alpha = 0.6f),
+                customBorderColor = MithaqTokens.Error.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(20.dp)
             ) {
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val compactBuzzer = maxWidth < 380.dp
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(if (compactBuzzer) 12.dp else 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MithaqTokens.Error.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(if (compactBuzzer) 36.dp else 40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MithaqTokens.Error.copy(alpha = 0.15f)),
-                                contentAlignment = Alignment.Center
+                            Icon(
+                                Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = null,
+                                tint = MithaqTokens.Error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                "لوحة نغمات الزمور المتصل",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = MithaqTokens.PrimaryText
+                            )
+                            Text(
+                                "على ESP32 مباشرة؛ اللحن يحتاج زمورًا سلبيًا (Passive)",
+                                fontSize = 10.sp,
+                                color = MithaqTokens.SecondaryText
+                            )
+                        }
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(BuzzerTune.entries) { tune ->
+                            Button(
+                                onClick = {
+                                    selectedBuzzerTune = tune
+                                    devicePrefs.edit { putString("esp_buzzer_tune", tune.id) }
+                                },
+                                modifier = Modifier.width(104.dp).height(44.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(13.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (selectedBuzzerTune == tune) MithaqTokens.PrimaryBlue
+                                    else Color(0xFFE2E8F0).copy(alpha = 0.7f)
+                                )
                             ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.VolumeUp,
-                                    contentDescription = null,
-                                    tint = MithaqTokens.Error,
-                                    modifier = Modifier.size(if (compactBuzzer) 18.dp else 20.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "الزمور اليدوي المباشر",
+                                    tune.label,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = if (compactBuzzer) 13.sp else 14.sp,
-                                    color = MithaqTokens.PrimaryText
-                                )
-                                Text(
-                                    "اختبار الزمور على Pin 21",
-                                    fontSize = 9.sp,
-                                    color = MithaqTokens.SecondaryText
+                                    color = if (selectedBuzzerTune == tune) MithaqTokens.White else MithaqTokens.PrimaryText,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
+                    }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Text(
+                        "${selectedBuzzerTune.label} — ${selectedBuzzerTune.description}",
+                        fontSize = 10.sp,
+                        color = MithaqTokens.SecondaryText
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                onCommand("PLAY_TUNE:${selectedBuzzerTune.id}")
+                                addLog("تشغيل نغمة ${selectedBuzzerTune.label} على ESP32", LogType.SUCCESS)
+                            },
+                            enabled = monitoring && isAuthenticated,
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.Error)
                         ) {
-                            Button(
-                                onClick = {
-                                    onCommand("BUZZER_ON")
-                                    addLog("تشغيل الزمور يدوياً", LogType.ERROR)
-                                },
-                                enabled = monitoring && isAuthenticated,
-                                modifier = Modifier.weight(1f).height(40.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.Error)
-                            ) {
-                                Text("تشغيل", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MithaqTokens.White)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    onCommand("BUZZER_OFF")
-                                    addLog("إيقاف الزمور اليدوي", LogType.SUCCESS)
-                                },
-                                enabled = monitoring && isAuthenticated,
-                                modifier = Modifier.weight(1f).height(40.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MithaqTokens.Success),
-                                border = BorderStroke(MithaqTokens.BorderWidthThin, MithaqTokens.Success)
-                            ) {
-                                Text("إيقاف", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("تشغيل النغمة", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onCommand("STOP_TUNE")
+                                addLog("إيقاف النغمة اليدوية", LogType.INFO)
+                            },
+                            enabled = monitoring && isAuthenticated,
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MithaqTokens.Success),
+                            border = BorderStroke(MithaqTokens.BorderWidthThin, MithaqTokens.Success)
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("إيقاف النغمة", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1022,13 +1225,17 @@ fun AlarmDashboard(
         // =========================================================================
         if (showSettingsDialog) {
             val hasOverlay = Settings.canDrawOverlays(context)
-            val hasNotification =
-                Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
             val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             val isIgnoringBattery = powerManager.isIgnoringBatteryOptimizations(context.packageName)
 
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val notificationsEnabled = canShowMonitoringNotification(context)
+            val hasNotification = notificationsEnabled &&
+                (Build.VERSION.SDK_INT < 33 ||
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED)
             val hasFullScreenIntent = Build.VERSION.SDK_INT < 34 || notificationManager.canUseFullScreenIntent()
 
             AlertDialog(
@@ -1293,7 +1500,7 @@ fun AlarmDashboard(
                                 shape = RoundedCornerShape(18.dp)
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
-                                    Text("نغمة الإنذار والزمور المختارة", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MithaqTokens.PrimaryText)
+                                    Text("نغمة التنبيه على الهاتف", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MithaqTokens.PrimaryText)
                                     Spacer(Modifier.height(8.dp))
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
@@ -1334,7 +1541,7 @@ fun AlarmDashboard(
 
                             // SECTION 3: BACKGROUND OPERATION SETTINGS
                             Text(
-                                "🛡️ إعدادات التشغيل في الخلفية",
+                                "🛡️ إعدادات الصلاحيات والتشغيل المستمر بالخلفية",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 color = MithaqTokens.PrimaryBlue
@@ -1342,13 +1549,23 @@ fun AlarmDashboard(
 
                             PermissionStatusRow(
                                 title = "1. الإشعارات والتنبيهات 🔔",
-                                description = "تُظهر حالة الخدمة والتنبيهات؛ قد تختلف طريقة عرضها حسب إصدار Android.",
+                                description = "ضروري لعرض حالة المراقبة والتنبيهات الفورية؛ قد يطلب النظام السماح.",
                                 isGranted = hasNotification,
                                 icon = Icons.Default.NotificationsActive,
                                 iconColor = MithaqTokens.PrimaryBlue,
                                 onGrant = {
-                                    if (Build.VERSION.SDK_INT >= 33) {
+                                    if (Build.VERSION.SDK_INT >= 33 &&
+                                        ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    ) {
                                         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        )
                                     }
                                 }
                             )
@@ -1356,7 +1573,7 @@ fun AlarmDashboard(
                             if (Build.VERSION.SDK_INT >= 34) {
                                 PermissionStatusRow(
                                     title = "2. إنذار ملء الشاشة 🚨",
-                                    description = "للإنذار الذي يفتح واجهة ملء الشاشة؛ لا يتحكم باستمرار اتصال الخدمة.",
+                                    description = "لفتح شاشة إنذار السرقة ملء الشاشة عند قفل الهاتف.",
                                     isGranted = hasFullScreenIntent,
                                     icon = Icons.Default.Warning,
                                     iconColor = MithaqTokens.Error,
@@ -1372,26 +1589,52 @@ fun AlarmDashboard(
                             }
 
                             PermissionStatusRow(
-                                title = "3. السماح بالتشغيل في الخلفية 🔄",
-                                description = "على Tecno وInfinix وItel وغيرها: افتح إعدادات التطبيق ثم البطارية/بدء التشغيل، واسمح بالتشغيل التلقائي والخلفي واختر «دون قيود» إن وُجدت. تختلف الأسماء ولا يمكن للتطبيق التحقق من الاختيار.",
+                                title = "3. التشغيل التلقائي (خاصة Redmi / Xiaomi / Samsung / Honor) 🔄",
+                                description = "مهم جداً: تفعيل «التشغيل التلقائي» يمنع النظام من إيقاف الخدمة ويسمح بالعمل المستمر بعد إغلاق التطبيق أو إعادة تشغيل الهاتف.",
                                 isGranted = false,
-                                statusLabel = "تحقق يدويًا",
+                                statusLabel = "ضبط يدوي",
                                 icon = Icons.Default.PlayArrow,
                                 iconColor = MithaqTokens.PrimaryBlue,
                                 onGrant = {
-                                    if (!AutoStartHelper.openAutoStartSettings(context)) {
-                                        Toast.makeText(
-                                            context,
-                                            "تعذر فتح إعدادات التشغيل بالخلفية على هذا الجهاز.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
+                                    if (AutoStartHelper.isXiaomiDevice()) {
+                                        if (!AutoStartHelper.openXiaomiAutostartSettings(context)) {
+                                            AutoStartHelper.openAutoStartSettings(context)
+                                        }
+                                    } else {
+                                        if (!AutoStartHelper.openAutoStartSettings(context)) {
+                                            Toast.makeText(
+                                                context,
+                                                "تعذر فتح إعدادات التشغيل بالخلفية تلقائياً، يرجى فتحها من إعدادات الهاتف.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
                                     }
                                 }
                             )
 
+                            if (AutoStartHelper.isXiaomiDevice()) {
+                                PermissionStatusRow(
+                                    title = "4. موفر البطارية Xiaomi (اختر: بدون قيود) ⚡",
+                                    description = "خاص بأجهزة Redmi / Xiaomi / Poco: يجب الدخول على موفر البطارية واختيار «بدون قيود» حتى لا تُقتل المراقبة عند إغلاق الشاشة.",
+                                    isGranted = false,
+                                    statusLabel = "ضبط يدوي",
+                                    icon = Icons.Default.BatteryChargingFull,
+                                    iconColor = MithaqTokens.Warning,
+                                    onGrant = {
+                                        if (!AutoStartHelper.openXiaomiBatterySaverSettings(context)) {
+                                            Toast.makeText(
+                                                context,
+                                                "افتح إعدادات التطبيق -> البطارية والأداء -> موفر البطارية -> اختر (بدون قيود)",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                )
+                            }
+
                             PermissionStatusRow(
-                                title = "4. استثناء توفير البطارية 🔋",
-                                description = "قد يقلل تقييد الخدمة أثناء الخمول؛ لا يمنع الإيقاف الإجباري أو قيود الشركة المصنّعة.",
+                                title = if (AutoStartHelper.isXiaomiDevice()) "5. استثناء توفير البطارية (Doze Mode) 🔋" else "4. استثناء توفير البطارية (Doze Mode) 🔋",
+                                description = "استثناء التطبيق من نظام توفير الطاقة حتى لا يُجمد اتصال الـ Socket في الخمول.",
                                 isGranted = isIgnoringBattery,
                                 icon = Icons.Default.BatteryChargingFull,
                                 iconColor = MithaqTokens.Warning,
@@ -1406,8 +1649,8 @@ fun AlarmDashboard(
                             )
 
                             PermissionStatusRow(
-                                title = "5. الظهور فوق التطبيقات 🪟",
-                                description = "يسمح بفتح نافذة التحذير فوق أي تطبيق آخر مفعل.",
+                                title = if (AutoStartHelper.isXiaomiDevice()) "6. الظهور فوق التطبيقات والنوافذ 🪟" else "5. الظهور فوق التطبيقات 🪟",
+                                description = "يسمح بإظهار شاشة الإنذار والنوافذ المنبثقة فوق التطبيقات والألعاب.",
                                 isGranted = hasOverlay,
                                 icon = Icons.Default.SystemUpdate,
                                 iconColor = MithaqTokens.AmbientPurple,
@@ -1517,10 +1760,10 @@ fun AlarmDashboard(
                                                     if (foundIp != null) {
                                                         newHost = foundIp
                                                         addScanFound = true
-                                                        addScanMessage = "تم العثور على الجهاز: $foundIp"
+                                                        addScanMessage = scanStatusMessage
                                                     } else {
                                                         addScanFound = false
-                                                        addScanMessage = "لم يتم العثور على الجهاز؛ أدخل عنوان IP يدويًا"
+                                                        addScanMessage = scanStatusMessage
                                                     }
                                                 }
                                             },
@@ -1576,9 +1819,17 @@ fun AlarmDashboard(
                                 leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(18.dp)) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
+                                isError = newHost.isNotBlank() && !isValidEspHost(newHost),
                                 textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp),
                                 shape = RoundedCornerShape(14.dp)
                             )
+                            if (newHost.isNotBlank() && !isValidEspHost(newHost)) {
+                                Text(
+                                    "أدخل عنوان IP صحيحًا مثل 192.168.1.50",
+                                    color = MithaqTokens.Error,
+                                    fontSize = 10.sp
+                                )
+                            }
                             OutlinedTextField(
                                 value = newToken,
                                 onValueChange = { newToken = it },
@@ -1606,19 +1857,21 @@ fun AlarmDashboard(
                 confirmButton = {
                     Button(
                         onClick = {
-                            if (newName.isNotBlank() && newHost.isNotBlank() && newToken.isNotBlank()) {
-                                val newDev = EspDevice(name = newName.trim(), host = newHost.trim(), token = newToken.trim())
+                            if (newName.isNotBlank() && isValidEspHost(newHost) && newToken.isNotBlank()) {
+                                val newDev = EspDevice(
+                                    name = newName.trim(),
+                                    host = newHost.trim(),
+                                    token = newToken.trim()
+                                )
                                 val updated = devices + newDev
-                                securePrefs.saveDevices(updated)
-                                devices = updated
-                                selectedDevice = newDev
-                                hostInput = newDev.host
-                                tokenInput = newDev.token
-                                showAddDeviceDialog = false
-                                addLog("تم إضافة الجهاز: ${newDev.name}", LogType.SUCCESS)
+                                if (persistDeviceList(updated)) {
+                                    showAddDeviceDialog = false
+                                    activateDevice(newDev)
+                                    addLog("تم إضافة الجهاز: ${newDev.name}", LogType.SUCCESS)
+                                }
                             }
                         },
-                        enabled = newName.isNotBlank() && newHost.isNotBlank() && newToken.isNotBlank(),
+                        enabled = newName.isNotBlank() && isValidEspHost(newHost) && newToken.isNotBlank(),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
                     ) {
@@ -1638,6 +1891,7 @@ fun AlarmDashboard(
             var editName by remember { mutableStateOf(dev.name) }
             var editHost by remember { mutableStateOf(dev.host) }
             var editToken by remember { mutableStateOf(dev.token) }
+            var editPasswordVisible by remember(dev.id) { mutableStateOf(false) }
 
             AlertDialog(
                 onDismissRequest = { editingDevice = null },
@@ -1651,7 +1905,10 @@ fun AlarmDashboard(
                 },
                 text = {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                        Column(verticalArrangement = Arrangement.spacedBy(MithaqTokens.SpacingS)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(MithaqTokens.SpacingS)
+                        ) {
                             OutlinedTextField(
                                 value = editName,
                                 onValueChange = { editName = it },
@@ -1666,12 +1923,27 @@ fun AlarmDashboard(
                                 label = { Text("عنوان IP", fontSize = 11.sp) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
+                                isError = editHost.isNotBlank() && !isValidEspHost(editHost),
                                 textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
                             )
+                            if (editHost.isNotBlank() && !isValidEspHost(editHost)) {
+                                Text("عنوان IP أو اسم المضيف غير صالح.", color = MithaqTokens.Error, fontSize = 10.sp)
+                            }
                             OutlinedTextField(
                                 value = editToken,
                                 onValueChange = { editToken = it },
                                 label = { Text("كلمة المرور (Token)", fontSize = 11.sp) },
+                                trailingIcon = {
+                                    IconButton(onClick = { editPasswordVisible = !editPasswordVisible }) {
+                                        Icon(
+                                            if (editPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                            contentDescription = null,
+                                            tint = MithaqTokens.SecondaryText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (editPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
@@ -1682,17 +1954,36 @@ fun AlarmDashboard(
                 confirmButton = {
                     Button(
                         onClick = {
-                            val updatedList = devices.map { if (it.id == dev.id) it.copy(name = editName, host = editHost, token = editToken) else it }
-                            securePrefs.saveDevices(updatedList)
-                            devices = updatedList
-                            if (selectedDevice?.id == dev.id) {
-                                selectedDevice = updatedList.firstOrNull { it.id == dev.id }
-                                hostInput = editHost
-                                tokenInput = editToken
+                            val updatedDevice = dev.copy(
+                                name = editName.trim(),
+                                host = editHost.trim(),
+                                token = editToken.trim()
+                            )
+                            val updatedList = devices.map {
+                                if (it.id == dev.id) updatedDevice else it
                             }
-                            editingDevice = null
-                            addLog("تم تحديث بيانات الجهاز", LogType.SUCCESS)
+                            if (persistDeviceList(updatedList)) {
+                                if (selectedDevice?.id == dev.id) {
+                                    selectedDevice = updatedDevice
+                                    hostInput = updatedDevice.host
+                                    tokenInput = updatedDevice.token
+                                    persistActiveCredentials(updatedDevice.host, updatedDevice.token)
+                                    if (monitoring) {
+                                        isConnected = false
+                                        isAuthenticated = false
+                                        serviceStatePrefs.edit {
+                                            putBoolean("is_connected", false)
+                                            putBoolean("is_authenticated", false)
+                                        }
+                                        onStart(updatedDevice.host, updatedDevice.token)
+                                    }
+                                }
+                                editingDevice = null
+                                addLog("تم تحديث بيانات ${updatedDevice.name}", LogType.SUCCESS)
+                            }
                         },
+                        enabled = editName.isNotBlank() && isValidEspHost(editHost) && editToken.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
                     ) {
                         Text("حفظ التعديلات", color = MithaqTokens.White, fontWeight = FontWeight.Bold)
@@ -1702,16 +1993,8 @@ fun AlarmDashboard(
                     Row {
                         TextButton(
                             onClick = {
-                                val updatedList = devices.filter { it.id != dev.id }
-                                securePrefs.saveDevices(updatedList)
-                                devices = updatedList
-                                if (selectedDevice?.id == dev.id) {
-                                    selectedDevice = updatedList.firstOrNull()
-                                    hostInput = selectedDevice?.host ?: ""
-                                    tokenInput = selectedDevice?.token ?: ""
-                                }
+                                devicePendingDeletion = dev
                                 editingDevice = null
-                                addLog("تم حذف الجهاز", LogType.WARNING)
                             }
                         ) {
                             Text("حذف الجهاز", color = MithaqTokens.Error)
@@ -1719,6 +2002,41 @@ fun AlarmDashboard(
                         TextButton(onClick = { editingDevice = null }) {
                             Text("إلغاء", color = MithaqTokens.SecondaryText)
                         }
+                    }
+                }
+            )
+        }
+
+        devicePendingDeletion?.let { device ->
+            AlertDialog(
+                onDismissRequest = { devicePendingDeletion = null },
+                containerColor = Color(0xFFF8FAFC),
+                shape = RoundedCornerShape(24.dp),
+                title = {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Text("حذف الجهاز؟", color = MithaqTokens.PrimaryText, fontWeight = FontWeight.Bold)
+                    }
+                },
+                text = {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Text(
+                            "سيتم حذف «${device.name}» من القائمة. إذا كان الاتصال به نشطًا فسيتم التبديل إلى جهاز آخر.",
+                            color = MithaqTokens.SecondaryText
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { deleteDevice(device) },
+                        colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.Error),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("حذف الجهاز", color = MithaqTokens.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { devicePendingDeletion = null }) {
+                        Text("إلغاء", color = MithaqTokens.SecondaryText)
                     }
                 }
             )
@@ -2043,28 +2361,6 @@ fun GuideStepItem(step: String, text: String) {
             lineHeight = 17.sp
         )
     }
-}
-
-fun getLocalSubnet(): String? {
-    try {
-        val interfaces = NetworkInterface.getNetworkInterfaces()
-        for (into in interfaces) {
-            val addrs = into.inetAddresses
-            for (adder in addrs) {
-                if (!adder.isLoopbackAddress && adder is java.net.Inet4Address) {
-                    val hostAddress = adder.hostAddress
-                    val parts = hostAddress?.split(".")
-                    if (parts != null && parts.size == 4) {
-                        val subnet = "${parts[0]}.${parts[1]}.${parts[2]}"
-                        if (subnet.startsWith("192.168.") || subnet.startsWith("10.") || subnet.startsWith("172.")) {
-                            return subnet
-                        }
-                    }
-                }
-            }
-        }
-    } catch (_: Exception) {}
-    return null
 }
 
 @Composable

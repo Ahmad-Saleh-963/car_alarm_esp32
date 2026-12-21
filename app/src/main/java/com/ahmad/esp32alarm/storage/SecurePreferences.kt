@@ -4,7 +4,10 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
+import androidx.core.content.edit
 import com.ahmad.esp32alarm.model.EspDevice
+import com.ahmad.esp32alarm.model.SensorType
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
@@ -12,9 +15,12 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import androidx.core.content.edit
 
 class SecurePreferences(context: Context) {
+
+    companion object {
+        private const val TAG = "SecurePreferences"
+    }
 
     private val prefs = context.getSharedPreferences(
         "secure_alarm",
@@ -53,25 +59,44 @@ class SecurePreferences(context: Context) {
     }
 
     fun save(host: String, token: String) {
-        val device = EspDevice(name = "جهاز رئيسي", host = host, token = token)
-        saveDevices(listOf(device))
+        try {
+            val json = JSONObject().apply {
+                put("host", host)
+                put("token", token)
+            }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, getKey())
+            val encrypted = cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8))
+            val payload = JSONObject().apply {
+                put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                put("data", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            }
+            prefs.edit { putString("active_config", payload.toString()) }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save the active device credentials", e)
+            throw IllegalStateException("Could not save active ESP32 credentials", e)
+        }
     }
 
     fun load(): Pair<String, String>? {
-        val devices = loadDevices()
-        if (devices.isEmpty()) return null
-        return Pair(devices[0].host, devices[0].token)
+        return loadActiveConfig()
+            ?: loadDevices().firstOrNull()?.let { Pair(it.host, it.token) }
+    }
+
+    fun clearActive() {
+        prefs.edit { remove("active_config") }
     }
 
     fun saveDevices(devices: List<EspDevice>) {
         try {
             val jsonArray = JSONArray()
-            for ((id, name, host, token) in devices) {
+            for (dev in devices) {
                 val obj = JSONObject().apply {
-                    put("id", id)
-                    put("name", name)
-                    put("host", host)
-                    put("token", token)
+                    put("id", dev.id)
+                    put("name", dev.name)
+                    put("host", dev.host)
+                    put("token", dev.token)
+                    put("sensorType", dev.sensorType.id)
                 }
                 jsonArray.put(obj)
             }
@@ -92,7 +117,8 @@ class SecurePreferences(context: Context) {
 
             prefs.edit { putString("config_v2", payload.toString()) }
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e(TAG, "Failed to save the ESP32 device list", e)
+            throw IllegalStateException("Could not save ESP32 devices", e)
         }
     }
 
@@ -103,7 +129,7 @@ class SecurePreferences(context: Context) {
                 // Fallback to legacy v1 load
                 val legacy = loadLegacy()
                 return if (legacy != null) {
-                    listOf(EspDevice(name = "جهاز رئيسي", host = legacy.first, token = legacy.second))
+                    listOf(EspDevice(name = "جهاز رئيسي", host = legacy.first, token = legacy.second, sensorType = SensorType.MOTION_THERMAL))
                 } else {
                     emptyList()
                 }
@@ -127,19 +153,29 @@ class SecurePreferences(context: Context) {
                         id = obj.optString("id", java.util.UUID.randomUUID().toString()),
                         name = obj.getString("name"),
                         host = obj.getString("host"),
-                        token = obj.getString("token")
+                        token = obj.getString("token"),
+                        sensorType = SensorType.fromId(obj.optString("sensorType", SensorType.MOTION_THERMAL.id))
                     )
                 )
             }
             list
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to load the ESP32 device list", e)
             emptyList()
         }
     }
 
     private fun loadLegacy(): Pair<String, String>? {
+        return loadEncryptedPair("config")
+    }
+
+    private fun loadActiveConfig(): Pair<String, String>? {
+        return loadEncryptedPair("active_config")
+    }
+
+    private fun loadEncryptedPair(key: String): Pair<String, String>? {
         return try {
-            val payload = JSONObject(prefs.getString("config", null) ?: return null)
+            val payload = JSONObject(prefs.getString(key, null) ?: return null)
             val iv = Base64.decode(payload.getString("iv"), Base64.NO_WRAP)
             val data = Base64.decode(payload.getString("data"), Base64.NO_WRAP)
 
@@ -148,7 +184,8 @@ class SecurePreferences(context: Context) {
 
             val json = JSONObject(String(cipher.doFinal(data), Charsets.UTF_8))
             Pair(json.getString("host"), json.getString("token"))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to decrypt saved credentials in $key", e)
             null
         }
     }

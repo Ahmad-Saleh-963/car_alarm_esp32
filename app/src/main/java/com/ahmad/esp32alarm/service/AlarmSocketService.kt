@@ -1,11 +1,13 @@
 package com.ahmad.esp32alarm.service
 
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -14,10 +16,13 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -25,9 +30,13 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.net.toUri
 import com.ahmad.esp32alarm.MainActivity
 import com.ahmad.esp32alarm.R
+import com.ahmad.esp32alarm.model.BuzzerTune
+import com.ahmad.esp32alarm.receivers.BootReceiver
 import com.ahmad.esp32alarm.storage.SecurePreferences
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -36,21 +45,24 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.min
-import androidx.core.net.toUri
 
 class AlarmSocketService : Service() {
 
     companion object {
         const val ACTION_START = "alarm.START"
+        const val ACTION_ENSURE_CONNECTION = "alarm.ENSURE_CONNECTION"
         const val ACTION_STOP = "alarm.STOP"
         const val ACTION_COMMAND = "alarm.COMMAND"
+        const val ACTION_WATCHDOG = "com.ahmad.esp32alarm.WATCHDOG"
+        const val ACTION_RESTART_SERVICE = "com.ahmad.esp32alarm.RESTART_SERVICE"
 
         const val EXTRA_HOST = "host"
         const val EXTRA_TOKEN = "token"
         const val EXTRA_COMMAND = "command"
 
-        const val CHANNEL_SERVICE = "alarm_service"
+        const val CHANNEL_SERVICE = "alarm_service_v3"
         const val CHANNEL_ALERT = "alarm_alert"
         const val CHANNEL_SIREN_V2 = "alarm_siren_v2"
 
@@ -58,6 +70,64 @@ class AlarmSocketService : Service() {
         const val NOTIFICATION_STATUS_ID = 1002
         const val TAG = "ESP32Alarm"
         const val ACTION_STATUS_UPDATE = "com.ahmad.esp32alarm.STATUS_UPDATE"
+
+        private fun cancelAlarm(context: Context, requestCode: Int, action: String) {
+            val alarmManager = context.getSystemService(ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(context, BootReceiver::class.java).apply { this.action = action }
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            ) ?: return
+            alarmManager.cancel(pendingIntent)
+            pendingIntent.cancel()
+        }
+
+        fun scheduleWatchdog(context: Context) {
+            try {
+                val alarmManager = context.getSystemService(ALARM_SERVICE) as? AlarmManager ?: return
+                val intent = Intent(context, BootReceiver::class.java).apply {
+                    action = ACTION_WATCHDOG
+                }
+                val pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    1003,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val triggerAtMs = System.currentTimeMillis() + (3 * 60 * 1000L) // 3 minutes watchdog interval
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+                Log.d(TAG, "Watchdog alarm scheduled successfully")
+            } catch (e: Exception) {
+                Log.e(TAG, "Error scheduling watchdog alarm", e)
+            }
+        }
+
+        fun cancelWatchdog(context: Context) {
+            cancelAlarm(context, 1003, ACTION_WATCHDOG)
+            cancelAlarm(context, 1004, ACTION_RESTART_SERVICE)
+        }
+
+        fun scheduleImmediateRestart(context: Context) {
+            try {
+                val alarmManager = context.getSystemService(ALARM_SERVICE) as? AlarmManager ?: return
+                val intent = Intent(context, BootReceiver::class.java).apply {
+                    action = ACTION_RESTART_SERVICE
+                }
+                val pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    1004,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val triggerAtMs = System.currentTimeMillis() + 1500L // 1.5 seconds later
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+                Log.i(TAG, "Immediate restart alarm scheduled successfully")
+            } catch (e: Exception) {
+                Log.e(TAG, "Error scheduling immediate restart alarm", e)
+            }
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -78,13 +148,50 @@ class AlarmSocketService : Service() {
     private var token = ""
 
     private var reconnectDelay = 1000L
-    private val maxReconnectDelay = 10000L
+    private val maxReconnectDelay = 30000L
 
     private var reconnectTask: Runnable? = null
     private var heartbeatTask: Runnable? = null
+    private var authenticationTimeoutTask: Runnable? = null
+    private val pendingCommands = ConcurrentLinkedQueue<String>()
     private var connectionGeneration = 0
     private var lastAuthTime = 0L
+    private var lastPongTime = 0L
     private var motionNotificationId: Int? = null
+
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    private fun acquireWakeLock() {
+        try {
+            if (wakeLock == null) {
+                val powerManager = getSystemService(POWER_SERVICE) as? PowerManager
+                wakeLock = powerManager?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "ESP32Alarm:SocketWakeLock"
+                )
+            }
+            wakeLock?.let {
+                if (it.isHeld) it.release()
+                it.acquire(10 * 60 * 1000L)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to acquire WakeLock", e)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let {
+                if (it.isHeld) {
+                    it.release()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to release WakeLock", e)
+        }
+        wakeLock = null
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -98,6 +205,28 @@ class AlarmSocketService : Service() {
             .pingInterval(2, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
+
+        val connectivityManager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                handler.post {
+                    if (running && socket == null) {
+                        reconnectTask?.let { handler.removeCallbacks(it) }
+                        reconnectTask = null
+                        reconnectDelay = 1000L
+                        connect()
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                handler.post {
+                    if (running) reconnectNow()
+                }
+            }
+        }
+        connectivityManager.registerDefaultNetworkCallback(callback)
+        networkCallback = callback
     }
 
     override fun onStartCommand(
@@ -114,46 +243,70 @@ class AlarmSocketService : Service() {
 
             ACTION_COMMAND -> {
                 val command = intent.getStringExtra(EXTRA_COMMAND)
-                if (command != null) {
-                    if (command == "SILENCE" || command == "BUZZER_OFF") {
-                        stopSirenSound()
-                    }
-                    sendCommand(command)
-                }
+                if (command != null) sendCommand(command)
                 return START_STICKY
             }
         }
 
+        val ensureConnection = intent?.action == ACTION_ENSURE_CONNECTION
+        var targetChanged = false
         val suppliedHost = intent?.getStringExtra(EXTRA_HOST)
         val suppliedToken = intent?.getStringExtra(EXTRA_TOKEN)
 
         if (!suppliedHost.isNullOrBlank() && !suppliedToken.isNullOrBlank()) {
-            host = suppliedHost.trim()
+            val newHost = suppliedHost.trim()
+            targetChanged = host != newHost || token != suppliedToken
+            host = newHost
             token = suppliedToken
-            securePreferences.save(host, token)
+            if (targetChanged) {
+                try {
+                    securePreferences.save(host, token)
+                } catch (e: IllegalStateException) {
+                    Log.e(TAG, "Unable to persist the active ESP32 credentials", e)
+                }
+            }
         } else {
             val saved = securePreferences.load()
             if (saved == null) {
-                saveMonitoringState(false, connected = false, auth = false)
-                stopSelf()
+                Log.e(TAG, "Cannot start monitoring because no saved ESP32 credentials are available")
+                stopMonitoring()
                 return START_NOT_STICKY
             }
+            targetChanged = host != saved.first || token != saved.second
             host = saved.first
             token = saved.second
         }
 
         if (!isValidHost(host) || token.isBlank()) {
-            saveMonitoringState(false, connected = false, auth = false)
-            stopSelf()
+            Log.e(TAG, "Cannot start monitoring with an invalid ESP32 host or empty token")
+            stopMonitoring()
             return START_NOT_STICKY
         }
 
-        if (running) return START_STICKY
+        acquireWakeLock()
+        scheduleWatchdog(this)
+
+        startForegroundNotification()
+
+        if (running) {
+            when {
+                targetChanged -> {
+                    pendingCommands.clear()
+                    reconnectNow()
+                }
+                ensureConnection && (
+                    socket == null ||
+                        authenticated && System.currentTimeMillis() - lastPongTime > 15000L
+                    ) ->
+                    reconnectNow()
+                socket == null && reconnectTask == null -> connect()
+            }
+            return START_STICKY
+        }
 
         running = true
         saveMonitoringState(true, connected = false, auth = false)
 
-        startForegroundNotification()
         connect()
 
         return START_STICKY
@@ -175,7 +328,7 @@ class AlarmSocketService : Service() {
     // ---------------- FOREGROUND ----------------
 
     private fun startForegroundNotification() {
-        val notification = buildServiceNotification("جاري الاتصال بجهاز ESP32...")
+        val notification = buildServiceNotification("المراقبة تعمل في الخلفية، حتى عند إغلاق التطبيق")
         val type = if (Build.VERSION.SDK_INT >= 29) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         } else {
@@ -191,15 +344,52 @@ class AlarmSocketService : Service() {
     }
 
     private fun buildServiceNotification(message: String): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_SERVICE)
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("نظام الحماية الذكي")
+            .setContentTitle("🛡️ نظام الحماية الذكي")
             .setContentText(message)
+            .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+
+        return builder.build()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        Log.w(TAG, "onTaskRemoved: App swiped from recent apps list.")
+        val prefs = getSharedPreferences("service_state", MODE_PRIVATE)
+        val isMonitoringActive = prefs.getBoolean("is_monitoring", false)
+
+        if (isMonitoringActive) {
+            Log.i(TAG, "Monitoring is ACTIVE. Scheduling immediate watchdog restart intent.")
+            scheduleImmediateRestart(this)
+
+            val restartIntent = Intent(applicationContext, AlarmSocketService::class.java).apply {
+                action = ACTION_START
+            }
+            try {
+                ContextCompat.startForegroundService(applicationContext, restartIntent)
+            } catch (e: Exception) {
+                Log.e(TAG, "Direct startForegroundService failed in onTaskRemoved", e)
+            }
+        }
     }
 
     private fun updateServiceStatus(message: String, connected: Boolean, auth: Boolean) {
@@ -253,9 +443,12 @@ class AlarmSocketService : Service() {
 
         val serviceChannel = NotificationChannel(
             CHANNEL_SERVICE,
-            "مراقبة ESP32",
+            "خدمة المراقبة المستمرة (نظام الحماية)",
             NotificationManager.IMPORTANCE_LOW
-        )
+        ).apply {
+            description = "إشعار هادئ ودائم لحالة مراقبة جهاز ESP32 في الخلفية"
+            setShowBadge(false)
+        }
 
         val alertChannel = NotificationChannel(
             CHANNEL_ALERT,
@@ -289,12 +482,22 @@ class AlarmSocketService : Service() {
     private fun connect() {
         if (!running || socket != null) return
 
+        if (client == null || client?.dispatcher?.executorService?.isShutdown == true) {
+            client = OkHttpClient.Builder()
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .writeTimeout(3, TimeUnit.SECONDS)
+                .pingInterval(2, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
         val generation = ++connectionGeneration
         val request = Request.Builder()
             .url("ws://$host:81")
             .build()
 
-        updateServiceStatus("جاري الاتصال بـ ESP32 ($host)...", connected = true, auth = false)
+        updateServiceStatus("جاري الاتصال بـ ESP32 ($host)...", connected = false, auth = false)
 
         val newSocket = client?.newWebSocket(
             request,
@@ -318,6 +521,7 @@ class AlarmSocketService : Service() {
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (!isCurrent(webSocket, generation)) return
                     clearSocket(webSocket, generation)
                     updateServiceStatus("انقطع الاتصال مع ESP32", connected = false, auth = false)
                     showStatusNotification("انقطع الاتصال", "فقد الاتصال مع جهاز ESP32")
@@ -325,6 +529,7 @@ class AlarmSocketService : Service() {
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (!isCurrent(webSocket, generation)) return
                     clearSocket(webSocket, generation)
                     Log.e(TAG, "WebSocket failure", t)
                     updateServiceStatus("فشل الاتصال بـ ESP32", connected = false, auth = false)
@@ -335,6 +540,18 @@ class AlarmSocketService : Service() {
         )
 
         socket = newSocket
+        if (newSocket != null) {
+            val timeoutTask = Runnable {
+                if (isCurrent(newSocket, generation) && !authenticated) {
+                    Log.w(TAG, "ESP32 authentication timed out; reconnecting")
+                    clearSocket(newSocket, generation)
+                    newSocket.cancel()
+                    scheduleReconnect()
+                }
+            }
+            authenticationTimeoutTask = timeoutTask
+            handler.postDelayed(timeoutTask, 10000L)
+        }
     }
 
     @Synchronized
@@ -347,13 +564,18 @@ class AlarmSocketService : Service() {
         if (socket === webSocket && generation == connectionGeneration) {
             socket = null
             authenticated = false
+            authenticationTimeoutTask?.let { handler.removeCallbacks(it) }
+            authenticationTimeoutTask = null
         }
     }
 
     // ---------------- MESSAGE HANDLING ----------------
 
     private fun handleMessage(webSocket: WebSocket, text: String) {
-        if (text == "PONG") return
+        if (text == "PONG") {
+            lastPongTime = System.currentTimeMillis()
+            return
+        }
 
         try {
             val json = JSONObject(text)
@@ -365,14 +587,18 @@ class AlarmSocketService : Service() {
 
                 "authenticated", "auth_ok" -> {
                     authenticated = true
+                    authenticationTimeoutTask?.let { handler.removeCallbacks(it) }
+                    authenticationTimeoutTask = null
                     reconnectDelay = 1000L
                     lastAuthTime = System.currentTimeMillis()
+                    lastPongTime = lastAuthTime
 
                     updateServiceStatus("متصل بنجاح - نظام الحماية نشط", connected = true, auth = true)
                     showStatusNotification("اتصال ناجح", "تم الاتصال بنجاح بـ ESP32 والمصادقة بنجاح ✅")
 
                     startHeartbeat()
                     webSocket.send("STATUS")
+                    flushPendingCommands(webSocket)
                 }
 
                 "auth_failed" -> {
@@ -395,14 +621,45 @@ class AlarmSocketService : Service() {
                     updateServiceStatus("متصل - المراقبة نشطة", connected = true, auth = true)
                 }
 
+                "status_update" -> {
+                    val isArmed = json.optBoolean("armed", false)
+                    val isAlarmActive = json.optBoolean("alarm", false)
+                    getSharedPreferences("service_state", MODE_PRIVATE).edit {
+                        putBoolean("is_armed", isArmed)
+                        putBoolean("motion_alert_active", isAlarmActive)
+                    }
+
+                    val message = when {
+                        isAlarmActive -> "إنذار حركة فعال"
+                        isArmed -> "نظام الحماية مفعل (ARMED)"
+                        else -> "متصل - الحماية معطلة"
+                    }
+                    updateServiceStatus(message, connected = true, auth = true)
+                    if (isAlarmActive) {
+                        if (alarmMediaPlayer?.isPlaying != true) playSirenSound()
+                    } else {
+                        stopSirenSound()
+                    }
+                }
+
                 "armed" -> {
                     updateServiceStatus("نظام الحماية مفعل (ARMED)", connected = true, auth = true)
-                    getSharedPreferences("service_state", MODE_PRIVATE).edit().putBoolean("is_armed", true).apply()
+                    getSharedPreferences("service_state", MODE_PRIVATE).edit {
+                        putBoolean(
+                            "is_armed",
+                            true
+                        )
+                    }
                 }
 
                 "disarmed" -> {
                     updateServiceStatus("نظام الحماية معطل (DISARMED)", connected = true, auth = true)
-                    getSharedPreferences("service_state", MODE_PRIVATE).edit().putBoolean("is_armed", false).apply()
+                    getSharedPreferences("service_state", MODE_PRIVATE).edit {
+                        putBoolean(
+                            "is_armed",
+                            false
+                        )
+                    }
                     stopSirenSound()
                 }
 
@@ -490,6 +747,9 @@ class AlarmSocketService : Service() {
     private fun playSirenSound() {
         try {
             stopSirenSound()
+            getSharedPreferences("service_state", MODE_PRIVATE).edit {
+                putBoolean("motion_alert_active", true)
+            }
 
             // Heavy Phone Vibration
             startHeavyVibration()
@@ -591,9 +851,9 @@ class AlarmSocketService : Service() {
             motionNotificationId = null
 
             getSharedPreferences("service_state", MODE_PRIVATE)
-                .edit()
-                .putBoolean("motion_alert_active", false)
-                .apply()
+                .edit {
+                    putBoolean("motion_alert_active", false)
+                }
 
             Log.i(TAG, "Alarm siren stopped.")
         } catch (e: Exception) {
@@ -677,7 +937,19 @@ class AlarmSocketService : Service() {
         val task = object : Runnable {
             override fun run() {
                 if (!running || !authenticated) return
-                socket?.send("PING")
+                if (System.currentTimeMillis() - lastPongTime > 20000L ||
+                    socket?.send("PING") != true
+                ) {
+                    Log.w(TAG, "ESP32 heartbeat timed out; reconnecting")
+                val currentSocket = socket
+                if (currentSocket != null) {
+                    clearSocket(currentSocket, connectionGeneration)
+                    currentSocket.cancel()
+                }
+                scheduleReconnect()
+                    return
+                }
+                acquireWakeLock()
                 handler.postDelayed(this, 5000)
             }
         }
@@ -689,13 +961,6 @@ class AlarmSocketService : Service() {
     // ---------------- COMMANDS ----------------
 
     private fun sendCommand(command: String) {
-        if (!running || !authenticated) {
-            if (command == "SILENCE" || command == "BUZZER_OFF") {
-                stopSirenSound()
-            }
-            return
-        }
-
         val allowed = setOf(
             "ARM",
             "DISARM",
@@ -703,16 +968,58 @@ class AlarmSocketService : Service() {
             "STATUS",
             "BUZZER_ON",
             "BUZZER_OFF",
+            "STOP_TUNE",
             "AUTO_BUZZER_ON",
             "AUTO_BUZZER_OFF"
         )
-        if (command !in allowed) return
+        val tuneCommand = command.substringAfter(':', "")
+        val isTuneCommand = (command.startsWith("PLAY_TUNE:") ||
+            command.startsWith("SET_ALARM_TUNE:")) &&
+            BuzzerTune.entries.any { it.id == tuneCommand }
+        if (command !in allowed && !isTuneCommand) return
 
         if (command == "SILENCE" || command == "BUZZER_OFF") {
             stopSirenSound()
         }
 
-        socket?.send(command)
+        if (!running) {
+            pendingCommands.offer(command)
+            val saved = securePreferences.load()
+            if (saved == null) {
+                pendingCommands.clear()
+                updateServiceStatus("لا توجد بيانات جهاز محفوظة لإعادة الاتصال", connected = false, auth = false)
+                stopSelf()
+                return
+            }
+            val startIntent = Intent(this, AlarmSocketService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_HOST, saved.first)
+                putExtra(EXTRA_TOKEN, saved.second)
+            }
+            onStartCommand(startIntent, 0, 0)
+            return
+        }
+
+        if (!authenticated) {
+            pendingCommands.offer(command)
+            return
+        }
+
+        if (socket?.send(command) != true) {
+            pendingCommands.offer(command)
+            reconnectNow()
+        }
+    }
+
+    private fun flushPendingCommands(webSocket: WebSocket) {
+        while (true) {
+            val command = pendingCommands.poll() ?: return
+            if (!webSocket.send(command)) {
+                pendingCommands.offer(command)
+                reconnectNow()
+                return
+            }
+        }
     }
 
     // ---------------- RECONNECT ----------------
@@ -726,7 +1033,7 @@ class AlarmSocketService : Service() {
 
         updateServiceStatus("انقطع الاتصال - جاري التوصيل التلقائي...", connected = false, auth = false)
 
-        val delay = reconnectDelay
+        val delay = reconnectDelay + (reconnectDelay / 5 * kotlin.random.Random.nextDouble()).toLong()
         reconnectDelay = min(reconnectDelay * 2, maxReconnectDelay)
 
         val task = Runnable {
@@ -740,26 +1047,52 @@ class AlarmSocketService : Service() {
         handler.postDelayed(task, delay)
     }
 
+    @Synchronized
+    private fun reconnectNow() {
+        if (!running) return
+
+        reconnectTask?.let { handler.removeCallbacks(it) }
+        heartbeatTask?.let { handler.removeCallbacks(it) }
+        authenticationTimeoutTask?.let { handler.removeCallbacks(it) }
+        reconnectTask = null
+        heartbeatTask = null
+        authenticationTimeoutTask = null
+        authenticated = false
+        connectionGeneration++
+
+        val previousSocket = socket
+        socket = null
+        previousSocket?.cancel()
+
+        reconnectDelay = 1000L
+        connect()
+    }
+
     // ---------------- STOP ----------------
 
     @Synchronized
     private fun stopMonitoring() {
         running = false
         authenticated = false
+        pendingCommands.clear()
         saveMonitoringState(false, connected = false, auth = false)
         stopSirenSound()
+        releaseWakeLock()
 
         reconnectTask?.let { handler.removeCallbacks(it) }
         heartbeatTask?.let { handler.removeCallbacks(it) }
+        authenticationTimeoutTask?.let { handler.removeCallbacks(it) }
 
         reconnectTask = null
         heartbeatTask = null
+        authenticationTimeoutTask = null
         connectionGeneration++
 
         socket?.close(1000, "Stopped")
         socket = null
 
         client?.dispatcher?.cancelAll()
+        cancelWatchdog(this)
         updateServiceStatus("المراقبة متوقفة", connected = false, auth = false)
 
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -767,9 +1100,18 @@ class AlarmSocketService : Service() {
     }
 
     override fun onDestroy() {
+        val prefs = getSharedPreferences("service_state", MODE_PRIVATE)
+        val isMonitoringActive = prefs.getBoolean("is_monitoring", false)
+
+        if (isMonitoringActive && running) {
+            Log.w(TAG, "onDestroy called while monitoring is active! Scheduling immediate restart...")
+            scheduleImmediateRestart(this)
+        }
+
         running = false
         authenticated = false
         stopSirenSound()
+        releaseWakeLock()
 
         handler.post {
             handler.removeCallbacksAndMessages(null)
@@ -778,8 +1120,17 @@ class AlarmSocketService : Service() {
         socket = null
 
         client?.dispatcher?.cancelAll()
-        client?.connectionPool?.evictAll()
-        client?.dispatcher?.executorService?.shutdown()
+        authenticationTimeoutTask?.let { handler.removeCallbacks(it) }
+        authenticationTimeoutTask = null
+        networkCallback?.let {
+            try {
+                (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
+                    .unregisterNetworkCallback(it)
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "Network callback was already unregistered", e)
+            }
+        }
+        networkCallback = null
 
         super.onDestroy()
     }
