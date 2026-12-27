@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -119,6 +120,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -336,6 +338,7 @@ fun AlarmDashboard(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var editingDevice by remember { mutableStateOf<EspDevice?>(null) }
     var devicePendingDeletion by remember { mutableStateOf<EspDevice?>(null) }
+    var selectedDeviceForActions by remember { mutableStateOf<EspDevice?>(null) }
 
     var currentSoundType by remember { mutableStateOf(devicePrefs.getString("alarm_sound_type", "DEFAULT") ?: "DEFAULT") }
     var customSoundName by remember { mutableStateOf(devicePrefs.getString("alarm_custom_name", "غير محدد") ?: "غير محدد") }
@@ -743,28 +746,27 @@ fun AlarmDashboard(
 
             // Fleet Devices Selector Strip
             if (devices.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(devices, key = { it.id }) { dev ->
                         val isSelected = selectedDevice?.id == dev.id
                         LiquidGlassCard(
-                            onClick = {
-                                activateDevice(dev)
-                            },
-                            shape = RoundedCornerShape(16.dp),
+                            onClick = { activateDevice(dev) },
+                            onLongClick = { selectedDeviceForActions = dev },
+                            shape = RoundedCornerShape(14.dp),
                             customBorderColor = if (isSelected) MithaqTokens.PrimaryBlue else null,
                             elevation = if (isSelected) MithaqTokens.ElevationLow else 0.dp
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(9.dp)
+                                        .size(10.dp)
                                         .clip(CircleShape)
                                         .background(
                                             when {
@@ -775,11 +777,13 @@ fun AlarmDashboard(
                                         )
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column {
                                     Text(
-                                        dev.name,
+                                        text = dev.name,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         color = if (isSelected) MithaqTokens.PrimaryText else MithaqTokens.SecondaryText
                                     )
                                     Row(
@@ -787,67 +791,37 @@ fun AlarmDashboard(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            dev.host,
+                                            text = dev.host,
                                             fontSize = 10.sp,
                                             color = MithaqTokens.SecondaryText
                                         )
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(MithaqTokens.PrimaryBlue.copy(alpha = 0.12f))
-                                                .clickable {
-                                                    activeWiringGuideSensorType = dev.sensorType
-                                                    showWiringGuideDialog = true
-                                                }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                when (dev.sensorType) {
-                                                    SensorType.MOTION_THERMAL -> "👁️ حركة"
-                                                    SensorType.VIBRATION -> "⚡ اهتزاز"
-                                                    SensorType.DUAL_MOTION_VIBRATION -> "🛡️ مزدوج"
-                                                    else -> "📡 حساس"
-                                                },
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MithaqTokens.PrimaryBlue
-                                            )
-                                        }
+                                        Text(
+                                            text = "•",
+                                            fontSize = 10.sp,
+                                            color = MithaqTokens.MutedText
+                                        )
+                                        Text(
+                                            text = when (dev.sensorType) {
+                                                SensorType.MOTION_THERMAL -> "👁️ حركة"
+                                                SensorType.VIBRATION -> "⚡ اهتزاز"
+                                                SensorType.DUAL_MOTION_VIBRATION -> "🛡️ مزدوج"
+                                                else -> "📡 حساس"
+                                            },
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MithaqTokens.PrimaryBlue
+                                        )
                                     }
                                 }
+                                Spacer(Modifier.width(8.dp))
                                 IconButton(
-                                    onClick = {
-                                        activeWiringGuideSensorType = dev.sensorType
-                                        showWiringGuideDialog = true
-                                    },
-                                    modifier = Modifier.size(30.dp)
+                                    onClick = { selectedDeviceForActions = dev },
+                                    modifier = Modifier.size(24.dp)
                                 ) {
                                     Icon(
-                                        Icons.Default.Info,
-                                        contentDescription = "طريقة التوصيل",
-                                        tint = MithaqTokens.PrimaryBlue,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { editingDevice = dev },
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Edit,
-                                        contentDescription = "تعديل ${dev.name}",
-                                        tint = MithaqTokens.PrimaryBlue,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { devicePendingDeletion = dev },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = "حذف ${dev.name}",
-                                        tint = MithaqTokens.Error,
+                                        Icons.Default.MoreVert,
+                                        contentDescription = "خيارات الجهاز",
+                                        tint = MithaqTokens.SecondaryText.copy(alpha = 0.7f),
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -856,7 +830,7 @@ fun AlarmDashboard(
                     }
                 }
             } else {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     "أضف جهاز ESP32 لبدء المراقبة وإدارة اتصالاتك.",
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -2159,6 +2133,157 @@ fun AlarmDashboard(
                 dismissButton = {
                     TextButton(onClick = { showAddDeviceDialog = false }) {
                         Text("إلغاء", color = MithaqTokens.SecondaryText)
+                    }
+                }
+            )
+        }
+
+        // Quick Device Options Dialog (on Long Press or More Click)
+        selectedDeviceForActions?.let { dev ->
+            AlertDialog(
+                onDismissRequest = { selectedDeviceForActions = null },
+                containerColor = Color(0xFFF8FAFC).copy(alpha = 0.95f),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
+                shape = RoundedCornerShape(24.dp),
+                title = {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MithaqTokens.PrimaryBlue.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Memory,
+                                    contentDescription = null,
+                                    tint = MithaqTokens.PrimaryBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    dev.name,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                    color = MithaqTokens.PrimaryText
+                                )
+                                Text(
+                                    dev.host,
+                                    fontSize = 11.sp,
+                                    color = MithaqTokens.SecondaryText
+                                )
+                            }
+                        }
+                    }
+                },
+                text = {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // Action 1: Edit
+                            Surface(
+                                onClick = {
+                                    val target = dev
+                                    selectedDeviceForActions = null
+                                    editingDevice = target
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MithaqTokens.PrimaryBlue.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, MithaqTokens.PrimaryBlue.copy(alpha = 0.2f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = null,
+                                        tint = MithaqTokens.PrimaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        "تعديل بيانات الجهاز",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = MithaqTokens.PrimaryBlue
+                                    )
+                                }
+                            }
+
+                            // Action 2: Wiring Guide
+                            Surface(
+                                onClick = {
+                                    val target = dev
+                                    selectedDeviceForActions = null
+                                    activeWiringGuideSensorType = target.sensorType
+                                    showWiringGuideDialog = true
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MithaqTokens.PrimaryBlue.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, MithaqTokens.PrimaryBlue.copy(alpha = 0.2f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = MithaqTokens.PrimaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        "طريقة التوصيل والدبابيس",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = MithaqTokens.PrimaryBlue
+                                    )
+                                }
+                            }
+
+                            // Action 3: Delete
+                            Surface(
+                                onClick = {
+                                    val target = dev
+                                    selectedDeviceForActions = null
+                                    devicePendingDeletion = target
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MithaqTokens.Error.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, MithaqTokens.Error.copy(alpha = 0.2f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = MithaqTokens.Error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        "حذف الجهاز",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = MithaqTokens.Error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { selectedDeviceForActions = null }) {
+                        Text("إغلاق", fontWeight = FontWeight.Bold, color = MithaqTokens.SecondaryText)
                     }
                 }
             )

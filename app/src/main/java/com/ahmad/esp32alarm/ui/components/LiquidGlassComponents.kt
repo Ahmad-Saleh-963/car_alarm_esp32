@@ -3,9 +3,11 @@ package com.ahmad.esp32alarm.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -121,6 +123,7 @@ fun LiquidGlassBackgroundMesh(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LiquidGlassCard(
     modifier: Modifier = Modifier,
@@ -129,6 +132,7 @@ fun LiquidGlassCard(
     customBorderColor: Color? = null,
     elevation: Dp = MithaqTokens.ElevationLow,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
@@ -136,7 +140,7 @@ fun LiquidGlassCard(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val animatedScale by animateFloatAsState(
-        targetValue = if (isPressed && onClick != null && enabled) 0.98f else 1f,
+        targetValue = if (isPressed && (onClick != null || onLongClick != null) && enabled) 0.98f else 1f,
         animationSpec = tween(MithaqTokens.AnimDurationFast),
         label = "glassScale"
     )
@@ -170,12 +174,13 @@ fun LiquidGlassCard(
         modifier = modifier
             .scale(animatedScale)
             .then(
-                if (onClick != null) {
-                    Modifier.clickable(
+                if (onClick != null || onLongClick != null) {
+                    Modifier.combinedClickable(
                         interactionSource = interactionSource,
                         indication = null,
                         enabled = enabled,
-                        onClick = onClick
+                        onClick = { onClick?.invoke() },
+                        onLongClick = onLongClick
                     )
                 } else Modifier
             ),

@@ -66,8 +66,11 @@ static const uint32_t PIR_SAMPLE_INTERVAL_MS = 10UL;
 static const uint32_t PIR_STUCK_WARNING_MS = 30000UL;
 static const uint32_t MOTION_COOLDOWN_MS = 5000UL;
 
-static const uint32_t WIFI_RETRY_INTERVAL_MS = 10000UL;
-static const uint32_t WIFI_INITIAL_TIMEOUT_MS = 10000UL;
+// Wi-Fi recovery is deliberately slower than the main loop. Never call
+// WiFi.begin() repeatedly while the ESP-IDF station is still connecting.
+static const uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000UL;
+static const uint32_t WIFI_RETRY_DELAY_MS = 2000UL;
+static const uint32_t WIFI_AP_RETRY_INTERVAL_MS = 10000UL;
 
 static const uint32_t BUTTON_DEBOUNCE_MS = 40UL;
 static const uint32_t BUTTON_LONG_PRESS_MS = 3000UL;
@@ -91,9 +94,11 @@ bool udpStarted = false;
 bool portalStarted = false;
 bool apStarted = false;
 bool wifiEverConnected = false;
+bool wifiAttemptInProgress = false;
+bool wifiRecoveryDisconnectIssued = false;
 
-uint32_t wifiStartTime = 0;
-uint32_t lastWiFiAttempt = 0;
+uint32_t wifiAttemptStartedAt = 0;
+uint32_t wifiNextRetryAt = 0;
 uint32_t lastMemoryCheck = 0;
 uint32_t lastAPAttempt = 0;
 
@@ -1412,14 +1417,21 @@ void handleUdpDiscovery() {
   if (msg.indexOf("DISCOVER_ESP32_ALARM") >= 0) {
 
     IPAddress deviceIP;
+    IPAddress remoteIP = udp.remoteIP();
+    IPAddress apIP = WiFi.softAPIP();
 
-    if (WiFi.status() == WL_CONNECTED) {
+    // Reply with the address belonging to the interface the phone used.
+    // Otherwise a phone connected directly to the ESP32 AP could receive
+    // the router-side IP and fail to open the WebSocket.
+    bool requestCameFromSetupAP =
+            remoteIP[0] == apIP[0] &&
+            remoteIP[1] == apIP[1] &&
+            remoteIP[2] == apIP[2];
 
-      deviceIP = WiFi.localIP();
-
+    if (requestCameFromSetupAP || WiFi.status() != WL_CONNECTED) {
+      deviceIP = apIP;
     } else {
-
-      deviceIP = WiFi.softAPIP();
+      deviceIP = WiFi.localIP();
     }
 
     String reply =
@@ -1592,7 +1604,7 @@ void handlePortalSave() {
 }
 
 // ==========================================================
-// ACCESS POINT
+// ACCESS POINT - ALWAYS AVAILABLE ALONGSIDE ROUTER STA
 // ==========================================================
 
 void startAccessPoint() {
@@ -1602,127 +1614,146 @@ void startAccessPoint() {
   uint32_t now = millis();
 
   if (lastAPAttempt != 0 &&
-          now - lastAPAttempt < 10000UL) {
-
+      now - lastAPAttempt < WIFI_AP_RETRY_INTERVAL_MS) {
     return;
   }
 
   lastAPAttempt = now;
 
+  // AP+STA is intentional: the setup network must remain available
+  // while the ESP32 connects/reconnects to the configured router.
   WiFi.mode(WIFI_AP_STA);
-
   WiFi.setSleep(false);
 
-  bool success = WiFi.softAP(
-          AP_SSID,
-          AP_PASS
-  );
+  bool success = WiFi.softAP(AP_SSID, AP_PASS);
 
   if (!success) {
-
-    Serial.println(
-            "[AP] Failed to start access point"
-    );
-
+    Serial.println("[AP] Failed to start access point; will retry");
     return;
   }
 
   apStarted = true;
 
   Serial.println();
-  Serial.println(
-          "[AP] CONFIGURATION PORTAL ACTIVE"
-  );
-
+  Serial.println("[AP] CONFIGURATION NETWORK ACTIVE");
   Serial.print("[AP] SSID: ");
   Serial.println(AP_SSID);
-
   Serial.print("[AP] IP: ");
   Serial.println(WiFi.softAPIP());
 
   if (!portalStarted) {
 
-    portalServer.on(
-            "/",
-            HTTP_GET,
-            handlePortalRoot
-    );
-
-    portalServer.on(
-            "/save",
-            HTTP_POST,
-            handlePortalSave
-    );
-
+    portalServer.on("/", HTTP_GET, handlePortalRoot);
+    portalServer.on("/save", HTTP_POST, handlePortalSave);
     portalServer.begin();
-
     portalStarted = true;
+
+    Serial.println("[AP] Configuration portal started on port 80");
   }
 }
 
 // ==========================================================
-// WIFI MANAGEMENT
+// WIFI MANAGEMENT - NON-BLOCKING, LONG-OUTAGE RECOVERY
 // ==========================================================
+
+void beginConfiguredWiFiConnection() {
+
+  if (wifiSsid.length() == 0) return;
+
+  // AP+STA mode and auto-reconnect are configured once during setup.
+  // Do not reconfigure the Wi-Fi mode while recovering the STA link.
+  Serial.printf("[WIFI] Starting connection to: %s\n", wifiSsid.c_str());
+
+  // This function is called only when no previous attempt is active,
+  // or after the previous attempt was explicitly aborted and given time
+  // to settle. This prevents: "sta is connecting, cannot set config".
+  WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
+
+  wifiAttemptStartedAt = millis();
+  wifiAttemptInProgress = true;
+  wifiRecoveryDisconnectIssued = false;
+}
 
 void maintainWiFi() {
 
   uint32_t now = millis();
 
-  if (wifiSsid.length() == 0) {
-
-    if (!apStarted) {
-      startAccessPoint();
-    }
-
-    return;
-  }
-
-  if (WiFi.status() == WL_CONNECTED) {
-
-    if (!wifiEverConnected) {
-
-      wifiEverConnected = true;
-
-      Serial.println("[WIFI] CONNECTED");
-
-      Serial.print("[WIFI] IP: ");
-      Serial.println(WiFi.localIP());
-    }
-
-    return;
-  }
-
-  if (!apStarted &&
-          now - wifiStartTime >= WIFI_INITIAL_TIMEOUT_MS) {
-
-    Serial.println(
-            "[WIFI] Connection timeout - enabling AP fallback"
-    );
-
+  // The ESP32 setup AP is persistent. A failed STA connection must never
+  // disable the local network or the configuration portal.
+  if (!apStarted) {
     startAccessPoint();
   }
 
-  if (now - lastWiFiAttempt < WIFI_RETRY_INTERVAL_MS) {
+  if (wifiSsid.length() == 0) {
     return;
   }
 
-  lastWiFiAttempt = now;
+  wl_status_t status = WiFi.status();
 
-  Serial.println(
-          "[WIFI] Attempting reconnection..."
-  );
+  if (status == WL_CONNECTED) {
 
-  if (WiFi.getMode() == WIFI_STA) {
+    if (!wifiEverConnected) {
+      wifiEverConnected = true;
+      Serial.println("[WIFI] ROUTER CONNECTED");
+      Serial.print("[WIFI] Router IP: ");
+      Serial.println(WiFi.localIP());
+      Serial.print("[WIFI] Setup AP IP: ");
+      Serial.println(WiFi.softAPIP());
+    }
 
-    WiFi.reconnect();
-
-  } else {
-
-    WiFi.begin(
-            wifiSsid.c_str(),
-            wifiPass.c_str()
-    );
+    wifiAttemptInProgress = false;
+    wifiRecoveryDisconnectIssued = false;
+    wifiNextRetryAt = 0;
+    return;
   }
+
+  if (wifiEverConnected) {
+    wifiEverConnected = false;
+
+    // Disable any residual STA reconnect attempt before scheduling our own.
+    // Auto-reconnect is disabled in setup(), so only this state machine
+    // controls when WiFi.begin() is called.
+    WiFi.disconnect(false, false);
+
+    wifiAttemptInProgress = false;
+    wifiRecoveryDisconnectIssued = true;
+    wifiNextRetryAt = now + WIFI_RETRY_DELAY_MS;
+
+    Serial.println("[WIFI] Router connection lost; setup AP remains active");
+    Serial.println("[WIFI] STA retry scheduled");
+    return;
+  }
+
+  // First attempt is started in setup(). While the driver reports an
+  // ongoing attempt, do not call begin()/reconnect() again.
+  if (wifiAttemptInProgress) {
+
+    if (now - wifiAttemptStartedAt < WIFI_CONNECT_TIMEOUT_MS) {
+      return;
+    }
+
+    // The station has exceeded its connection window. Abort exactly once,
+    // preserve the AP, then wait before applying credentials again.
+    if (!wifiRecoveryDisconnectIssued) {
+
+      Serial.println("[WIFI] Connection attempt timed out; resetting STA only");
+
+      WiFi.disconnect(false, false); // keep radio/AP on; do not erase credentials
+      wifiRecoveryDisconnectIssued = true;
+      wifiAttemptInProgress = false;
+      wifiNextRetryAt = now + WIFI_RETRY_DELAY_MS;
+      return;
+    }
+  }
+
+  // millis() wrap-safe deadline check.
+  if (wifiNextRetryAt != 0 && (int32_t)(now - wifiNextRetryAt) < 0) {
+    return;
+  }
+
+  // Retry forever, but only one attempt at a time. The AP remains active.
+  wifiNextRetryAt = 0;
+  beginConfiguredWiFiConnection();
 }
 
 // ==========================================================
@@ -1987,38 +2018,26 @@ void setup() {
   pirHighTimerActive = false;
 
   // WIFI INITIALIZATION
+  // Always start AP+STA so the ESP32 setup network remains reachable
+  // while the router is unavailable and while STA reconnects.
 
   WiFi.persistent(false);
-
-  WiFi.setAutoReconnect(true);
-
+  // Reconnection is managed by maintainWiFi(); disabling the driver's
+  // independent retry loop prevents it racing with WiFi.begin().
+  WiFi.setAutoReconnect(false);
   WiFi.setSleep(false);
+  WiFi.mode(WIFI_AP_STA);
 
-  wifiStartTime = millis();
+  startAccessPoint();
 
   if (wifiSsid.length() > 0) {
 
-    Serial.printf(
-            "[WIFI] Connecting to: %s\n",
-            wifiSsid.c_str()
-    );
-
-    WiFi.mode(WIFI_STA);
-
-    WiFi.begin(
-            wifiSsid.c_str(),
-            wifiPass.c_str()
-    );
+    Serial.printf("[WIFI] Saved router: %s\n", wifiSsid.c_str());
+    beginConfiguredWiFiConnection();
 
   } else {
 
-    Serial.println(
-            "[WIFI] No saved credentials"
-    );
-
-    WiFi.mode(WIFI_AP_STA);
-
-    startAccessPoint();
+    Serial.println("[WIFI] No saved router credentials; setup AP only");
   }
 
   // NETWORK SERVICES
