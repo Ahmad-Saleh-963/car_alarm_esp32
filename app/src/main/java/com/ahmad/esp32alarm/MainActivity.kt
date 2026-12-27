@@ -361,20 +361,31 @@ fun AlarmDashboard(
         }
     }
 
+    val updateAlarmSoundSetting: (String, String?, String?) -> Unit = { soundType, uriStr, nameStr ->
+        devicePrefs.edit {
+            putString("alarm_sound_type", soundType)
+            if (uriStr != null) putString("alarm_custom_uri", uriStr)
+            if (nameStr != null) putString("alarm_custom_name", nameStr)
+        }
+        val globalPrefs = context.getSharedPreferences("alarm_settings", Context.MODE_PRIVATE)
+        globalPrefs.edit {
+            putString("alarm_sound_type", soundType)
+            if (uriStr != null) putString("alarm_custom_uri", uriStr)
+            if (nameStr != null) putString("alarm_custom_name", nameStr)
+        }
+        currentSoundType = soundType
+        if (nameStr != null) customSoundName = nameStr
+    }
+
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             try {
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {}
 
-            devicePrefs.edit {
-                putString("alarm_sound_type", "CUSTOM")
-                    .putString("alarm_custom_uri", uri.toString())
-                    .putString("alarm_custom_name", uri.lastPathSegment ?: "ملف صوتي مخصص")
-            }
-
-            currentSoundType = "CUSTOM"
-            customSoundName = uri.lastPathSegment ?: "ملف صوتي مخصص"
+            val name = uri.lastPathSegment ?: "ملف صوتي مخصص"
+            updateAlarmSoundSetting("CUSTOM", uri.toString(), name)
+            Toast.makeText(context, "✅ تم حفظ الملف الصوتي بنجاح: $name", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1674,8 +1685,8 @@ fun AlarmDashboard(
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
                                             onClick = {
-                                                devicePrefs.edit { putString("alarm_sound_type", "DEFAULT") }
-                                                currentSoundType = "DEFAULT"
+                                                updateAlarmSoundSetting("DEFAULT", null, null)
+                                                Toast.makeText(context, "✅ تم حفظ النغمة الافتراضية بنجاح", Toast.LENGTH_SHORT).show()
                                             },
                                             modifier = Modifier.weight(1f).height(36.dp),
                                             shape = RoundedCornerShape(12.dp),
@@ -1686,8 +1697,8 @@ fun AlarmDashboard(
 
                                         Button(
                                             onClick = {
-                                                devicePrefs.edit { putString("alarm_sound_type", "POLICE") }
-                                                currentSoundType = "POLICE"
+                                                updateAlarmSoundSetting("POLICE", null, null)
+                                                Toast.makeText(context, "✅ تم حفظ نغمة صفارة الشرطة بنجاح", Toast.LENGTH_SHORT).show()
                                             },
                                             modifier = Modifier.weight(1f).height(36.dp),
                                             shape = RoundedCornerShape(12.dp),
@@ -1704,6 +1715,17 @@ fun AlarmDashboard(
                                         ) {
                                             Text("ملف صوتي", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (currentSoundType == "CUSTOM") MithaqTokens.White else MithaqTokens.PrimaryText)
                                         }
+                                    }
+
+                                    if (currentSoundType == "CUSTOM") {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            "الملف المحدد: $customSoundName",
+                                            fontSize = 10.sp,
+                                            color = MithaqTokens.SecondaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }

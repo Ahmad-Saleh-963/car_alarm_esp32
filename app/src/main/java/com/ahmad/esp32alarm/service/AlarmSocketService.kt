@@ -846,8 +846,14 @@ class AlarmSocketService : Service() {
             audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
 
             val settingsPrefs = getSharedPreferences("alarm_settings", MODE_PRIVATE)
-            val soundType = settingsPrefs.getString("alarm_sound_type", "DEFAULT") ?: "DEFAULT"
-            val customUriStr = settingsPrefs.getString("alarm_custom_uri", null)
+            var soundType = settingsPrefs.getString("alarm_sound_type", null)
+            var customUriStr = settingsPrefs.getString("alarm_custom_uri", null)
+
+            if (soundType.isNullOrBlank()) {
+                val defaultPrefs = getSharedPreferences("settings_default_device", MODE_PRIVATE)
+                soundType = defaultPrefs.getString("alarm_sound_type", "DEFAULT") ?: "DEFAULT"
+                customUriStr = defaultPrefs.getString("alarm_custom_uri", null)
+            }
 
             var soundUri: Uri
 

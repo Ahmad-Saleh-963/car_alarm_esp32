@@ -1,7 +1,7 @@
 /*
   ==========================================================
-  ESP32 SECURE ALARM SYSTEM V6.2
-  TONE NOTE FIX + LEDC COMPATIBILITY + RELIABILITY
+  ESP32 SECURE ALARM SYSTEM V6.3
+  FAST PIR DETECTION + LEDC COMPATIBILITY
   ==========================================================
 
   HARDWARE:
@@ -21,8 +21,13 @@
   ESP32 CORE:
   Arduino-ESP32 Core 2.x and 3.x
 
-  IMPORTANT:
-  getTuneNotes() removed to avoid ToneNote prototype issue.
+  PIR SETTINGS:
+  Startup Warmup : 3 seconds
+  Initial LOW    : 100 ms
+  Motion Confirm : 50 ms
+  Rearm LOW      : 100 ms
+  Motion Cooldown: 1 second
+
   ==========================================================
 */
 
@@ -58,22 +63,28 @@ const char* DEFAULT_TOKEN = "ahmadsaleh";
 // TIMING
 // ==========================================================
 
-static const uint32_t PIR_STARTUP_WARMUP_MS = 60000UL;
-static const uint32_t PIR_READY_LOW_MS = 3000UL;
-static const uint32_t PIR_CONFIRM_MS = 1800UL;
-static const uint32_t PIR_REARM_LOW_MS = 3500UL;
+// PIR OPTIMIZED SETTINGS
+
+static const uint32_t PIR_STARTUP_WARMUP_MS = 3000UL;
+static const uint32_t PIR_READY_LOW_MS = 100UL;
+static const uint32_t PIR_CONFIRM_MS = 50UL;
+static const uint32_t PIR_REARM_LOW_MS = 100UL;
 static const uint32_t PIR_SAMPLE_INTERVAL_MS = 10UL;
 static const uint32_t PIR_STUCK_WARNING_MS = 30000UL;
-static const uint32_t MOTION_COOLDOWN_MS = 5000UL;
+static const uint32_t MOTION_COOLDOWN_MS = 1000UL;
 
-// Wi-Fi recovery is deliberately slower than the main loop. Never call
-// WiFi.begin() repeatedly while the ESP-IDF station is still connecting.
+// Wi-Fi recovery
+
 static const uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000UL;
 static const uint32_t WIFI_RETRY_DELAY_MS = 2000UL;
 static const uint32_t WIFI_AP_RETRY_INTERVAL_MS = 10000UL;
 
+// Physical button
+
 static const uint32_t BUTTON_DEBOUNCE_MS = 40UL;
 static const uint32_t BUTTON_LONG_PRESS_MS = 3000UL;
+
+// System
 
 static const uint32_t MEMORY_CHECK_INTERVAL_MS = 60000UL;
 static const uint32_t RESTART_DELAY_MS = 1200UL;
@@ -170,16 +181,16 @@ bool buzzerPwmReady = false;
 void initBuzzerPWM() {
 
   double result = ledcSetup(
-          BUZZER_LEDC_CHANNEL,
-          2000,
-          10
+    BUZZER_LEDC_CHANNEL,
+    2000,
+    10
   );
 
   if (result > 0) {
 
     ledcAttachPin(
-            BUZZER_PIN,
-            BUZZER_LEDC_CHANNEL
+      BUZZER_PIN,
+      BUZZER_LEDC_CHANNEL
     );
 
     buzzerPwmReady = true;
@@ -197,8 +208,8 @@ void buzzerTone(uint32_t frequency) {
   if (!buzzerPwmReady) return;
 
   ledcWriteTone(
-          BUZZER_LEDC_CHANNEL,
-          frequency
+    BUZZER_LEDC_CHANNEL,
+    frequency
   );
 }
 
@@ -207,8 +218,8 @@ void buzzerStop() {
   if (!buzzerPwmReady) return;
 
   ledcWriteTone(
-          BUZZER_LEDC_CHANNEL,
-          0
+    BUZZER_LEDC_CHANNEL,
+    0
   );
 }
 
@@ -243,24 +254,19 @@ void checkScheduledRestart() {
 
 enum BuzzerTuneId {
 
-    TUNE_BIRTHDAY,
-    TUNE_ARCADE,
-    TUNE_ALARM,
-    TUNE_CONTINUOUS,
-    TUNE_POLICE,
-    TUNE_DOUBLE_PULSE,
-    TUNE_COUNT
+  TUNE_BIRTHDAY,
+  TUNE_ARCADE,
+  TUNE_ALARM,
+  TUNE_CONTINUOUS,
+  TUNE_POLICE,
+  TUNE_DOUBLE_PULSE,
+  TUNE_COUNT
 };
-
-// ==========================================================
-// TONE NOTE STRUCTURE
-// IMPORTANT: No function uses ToneNote in its signature.
-// ==========================================================
 
 struct ToneNote {
 
-    uint16_t frequency;
-    uint16_t durationMs;
+  uint16_t frequency;
+  uint16_t durationMs;
 };
 
 // ==========================================================
@@ -269,39 +275,39 @@ struct ToneNote {
 
 const ToneNote birthdayNotes[] = {
 
-        {262,260},{262,140},{294,400},{262,400},
-        {349,400},{330,650},
+  {262,260},{262,140},{294,400},{262,400},
+  {349,400},{330,650},
 
-        {262,260},{262,140},{294,400},{262,400},
-        {392,400},{349,650},
+  {262,260},{262,140},{294,400},{262,400},
+  {392,400},{349,650},
 
-        {262,260},{262,140},{523,400},{440,400},
-        {349,400},{330,400},{294,650},
+  {262,260},{262,140},{523,400},{440,400},
+  {349,400},{330,400},{294,650},
 
-        {466,260},{466,140},{440,400},{349,400},
-        {392,400},{349,650}
+  {466,260},{466,140},{440,400},{349,400},
+  {392,400},{349,650}
 };
 
 const ToneNote arcadeNotes[] = {
 
-        {659,180},{784,180},{988,280},{784,180},
-        {880,180},{698,180},{784,360},{0,100},
-        {988,180},{1175,180},{1047,360}
+  {659,180},{784,180},{988,280},{784,180},
+  {880,180},{698,180},{784,360},{0,100},
+  {988,180},{1175,180},{1047,360}
 };
 
 const ToneNote alarmNotes[] = {
 
-        {880,280},{0,100},{660,280},{0,100}
+  {880,280},{0,100},{660,280},{0,100}
 };
 
 const ToneNote policeNotes[] = {
 
-        {700,500},{1000,500}
+  {700,500},{1000,500}
 };
 
 const ToneNote doublePulseNotes[] = {
 
-        {1200,120},{0,100},{1200,120},{0,520}
+  {1200,120},{0,100},{1200,120},{0,520}
 };
 
 uint8_t alarmTuneId = TUNE_ALARM;
@@ -381,23 +387,22 @@ void startBuzzerTune(uint8_t tuneId) {
 
 // ==========================================================
 // BUZZER UPDATE
-// ToneNote selection is performed locally here.
 // ==========================================================
 
 void updateBuzzer() {
 
   bool motionBuzzerActive =
-          armed &&
-                  alarmTriggered &&
-                  !buzzerMuted &&
-                  autoBuzzerEnabled;
+    armed &&
+    alarmTriggered &&
+    !buzzerMuted &&
+    autoBuzzerEnabled;
 
   bool shouldBeOn =
-          manualBuzzerActive ||
-                  motionBuzzerActive;
+    manualBuzzerActive ||
+    motionBuzzerActive;
 
   uint8_t targetTuneId =
-          manualBuzzerActive ? manualTuneId : alarmTuneId;
+    manualBuzzerActive ? manualTuneId : alarmTuneId;
 
   if (!shouldBeOn) {
 
@@ -414,7 +419,7 @@ void updateBuzzer() {
   }
 
   if (!buzzerEngineActive ||
-          buzzerEngineTuneId != targetTuneId) {
+      buzzerEngineTuneId != targetTuneId) {
 
     stopBuzzerEngine();
 
@@ -439,14 +444,10 @@ void updateBuzzer() {
   uint32_t now = millis();
 
   if (buzzerNextNoteAt != 0 &&
-          (int32_t)(now - buzzerNextNoteAt) < 0) {
+      (int32_t)(now - buzzerNextNoteAt) < 0) {
 
     return;
   }
-
-  // --------------------------------------------------------
-  // LOCAL TUNE SELECTION
-  // --------------------------------------------------------
 
   const ToneNote* notes = NULL;
   uint8_t noteCount = 0;
@@ -456,59 +457,38 @@ void updateBuzzer() {
     case TUNE_BIRTHDAY:
 
       notes = birthdayNotes;
-
-          noteCount =
-                  sizeof(birthdayNotes) /
-                          sizeof(birthdayNotes[0]);
-
-          break;
+      noteCount = sizeof(birthdayNotes) / sizeof(birthdayNotes[0]);
+      break;
 
     case TUNE_ARCADE:
 
       notes = arcadeNotes;
-
-          noteCount =
-                  sizeof(arcadeNotes) /
-                          sizeof(arcadeNotes[0]);
-
-          break;
+      noteCount = sizeof(arcadeNotes) / sizeof(arcadeNotes[0]);
+      break;
 
     case TUNE_ALARM:
 
       notes = alarmNotes;
-
-          noteCount =
-                  sizeof(alarmNotes) /
-                          sizeof(alarmNotes[0]);
-
-          break;
+      noteCount = sizeof(alarmNotes) / sizeof(alarmNotes[0]);
+      break;
 
     case TUNE_POLICE:
 
       notes = policeNotes;
-
-          noteCount =
-                  sizeof(policeNotes) /
-                          sizeof(policeNotes[0]);
-
-          break;
+      noteCount = sizeof(policeNotes) / sizeof(policeNotes[0]);
+      break;
 
     case TUNE_DOUBLE_PULSE:
 
       notes = doublePulseNotes;
-
-          noteCount =
-                  sizeof(doublePulseNotes) /
-                          sizeof(doublePulseNotes[0]);
-
-          break;
+      noteCount = sizeof(doublePulseNotes) / sizeof(doublePulseNotes[0]);
+      break;
 
     default:
 
       notes = NULL;
-          noteCount = 0;
-
-          break;
+      noteCount = 0;
+      break;
   }
 
   if (notes == NULL || noteCount == 0) {
@@ -536,7 +516,7 @@ void updateBuzzer() {
   buzzerNextNoteAt = now + note.durationMs;
 
   buzzerNoteIndex =
-          (buzzerNoteIndex + 1) % noteCount;
+    (buzzerNoteIndex + 1) % noteCount;
 }
 
 // ==========================================================
@@ -545,10 +525,10 @@ void updateBuzzer() {
 
 enum PirState {
 
-    PIR_WARMUP,
-    PIR_WAIT_INITIAL_LOW,
-    PIR_READY,
-    PIR_WAIT_REARM
+  PIR_WARMUP,
+  PIR_WAIT_INITIAL_LOW,
+  PIR_READY,
+  PIR_WAIT_REARM
 };
 
 PirState pirState = PIR_WARMUP;
@@ -592,6 +572,9 @@ void preparePirForArming() {
 
   resetPirState();
 
+  hasMotionTriggered = false;
+  lastMotionTriggerTime = 0;
+
   Serial.println();
   Serial.println("[PIR] Arming: waiting for stable LOW");
 }
@@ -611,8 +594,8 @@ void setLed(bool state) {
   ledState = state;
 
   digitalWrite(
-          LED_PIN,
-          state ? HIGH : LOW
+    LED_PIN,
+    state ? HIGH : LOW
   );
 }
 
@@ -692,7 +675,7 @@ void triggerMotionEvent(uint32_t now) {
 }
 
 // ==========================================================
-// PIR PROCESSING
+// PIR PROCESSING - FAST DETECTION
 // ==========================================================
 
 void checkMotionSensor() {
@@ -721,7 +704,7 @@ void checkMotionSensor() {
     if (!pirWarningPrinted) {
 
       Serial.println(
-              "[PIR] Startup warmup - detection disabled"
+        "[PIR] Startup warmup - detection disabled"
       );
 
       pirWarningPrinted = true;
@@ -762,7 +745,7 @@ void checkMotionSensor() {
         pirStuckWarningPrinted = false;
 
         Serial.println(
-                "[PIR] READY - stable LOW confirmed"
+          "[PIR] READY - stable LOW confirmed"
         );
       }
 
@@ -775,16 +758,16 @@ void checkMotionSensor() {
       }
 
       if (!pirStuckWarningPrinted &&
-              now - pirHighWarningTime >= PIR_STUCK_WARNING_MS) {
+          now - pirHighWarningTime >= PIR_STUCK_WARNING_MS) {
 
         pirStuckWarningPrinted = true;
 
         Serial.println(
-                "[PIR WARNING] HIGH remained active during initialization"
+          "[PIR WARNING] HIGH remained active during initialization"
         );
 
         Serial.println(
-                "[PIR WARNING] Waiting for stable LOW - no alarm generated"
+          "[PIR WARNING] Waiting for stable LOW - no alarm generated"
         );
       }
     }
@@ -809,20 +792,29 @@ void checkMotionSensor() {
 
       if (now - pirHighSince >= PIR_CONFIRM_MS) {
 
-        pirState = PIR_WAIT_REARM;
-
+        // Stop counting HIGH confirmation
         pirHighTimerActive = false;
-        pirLowTimerActive = false;
 
+        // Check the one-second cooldown BEFORE
+        // entering the rearm state.
         if (hasMotionTriggered &&
-                now - lastMotionTriggerTime < MOTION_COOLDOWN_MS) {
+            now - lastMotionTriggerTime < MOTION_COOLDOWN_MS) {
 
           Serial.println(
-                  "[PIR] Event ignored: cooldown active"
+            "[PIR] Event ignored: 1-second cooldown active"
           );
+
+          // This HIGH pulse is not accepted as a new event.
+          // Wait for LOW before detecting another rising event.
+          pirState = PIR_WAIT_REARM;
+          pirLowTimerActive = false;
 
           return;
         }
+
+        // Accepted motion event
+        pirState = PIR_WAIT_REARM;
+        pirLowTimerActive = false;
 
         triggerMotionEvent(now);
 
@@ -858,7 +850,7 @@ void checkMotionSensor() {
         pirHighTimerActive = false;
 
         Serial.println(
-                "[PIR] Rearmed - stable LOW confirmed"
+          "[PIR] Rearmed - stable LOW confirmed"
         );
       }
 
@@ -895,10 +887,10 @@ String getStatusString() {
 bool isBuzzerActuallyActive() {
 
   bool motionBuzzerActive =
-          armed &&
-                  alarmTriggered &&
-                  !buzzerMuted &&
-                  autoBuzzerEnabled;
+    armed &&
+    alarmTriggered &&
+    !buzzerMuted &&
+    autoBuzzerEnabled;
 
   return motionBuzzerActive || manualBuzzerActive;
 }
@@ -957,8 +949,8 @@ void sendAuthResponse(uint8_t num) {
   webSocket.sendTXT(num, response);
 
   webSocket.sendTXT(
-          num,
-          "{\"event\":\"auth_ok\"}"
+    num,
+    "{\"event\":\"auth_ok\"}"
   );
 
   broadcastStatus();
@@ -969,10 +961,10 @@ void sendAuthResponse(uint8_t num) {
 // ==========================================================
 
 void handleWebSocketEvent(
-        uint8_t num,
-        WStype_t type,
-        uint8_t *payload,
-        size_t length
+  uint8_t num,
+  WStype_t type,
+  uint8_t *payload,
+  size_t length
 ) {
 
   if (num >= MAX_CLIENTS) return;
@@ -983,12 +975,12 @@ void handleWebSocketEvent(
 
       clientAuthenticated[num] = false;
 
-          Serial.printf(
-                  "[WS %u] Disconnected\n",
-                  num
-          );
+      Serial.printf(
+        "[WS %u] Disconnected\n",
+        num
+      );
 
-          break;
+      break;
 
     case WStype_CONNECTED: {
 
@@ -997,14 +989,14 @@ void handleWebSocketEvent(
       IPAddress ip = webSocket.remoteIP(num);
 
       Serial.printf(
-              "[WS %u] Connected from %s\n",
-              num,
-              ip.toString().c_str()
+        "[WS %u] Connected from %s\n",
+        num,
+        ip.toString().c_str()
       );
 
       webSocket.sendTXT(
-              num,
-              "{\"event\":\"auth_required\",\"message\":\"Please send AUTH <token>\"}"
+        num,
+        "{\"event\":\"auth_required\",\"message\":\"Please send AUTH <token>\"}"
       );
 
       break;
@@ -1015,8 +1007,8 @@ void handleWebSocketEvent(
       if (length == 0 || length > 512) {
 
         webSocket.sendTXT(
-                num,
-                "{\"event\":\"error\",\"message\":\"Invalid message length\"}"
+          num,
+          "{\"event\":\"error\",\"message\":\"Invalid message length\"}"
         );
 
         return;
@@ -1035,22 +1027,22 @@ void handleWebSocketEvent(
       // AUTHENTICATION
 
       if (text.startsWith("AUTH ") ||
-              text.startsWith("AUTH:")) {
+          text.startsWith("AUTH:")) {
 
         String tokenSent = text.substring(5);
 
         tokenSent.trim();
 
         if (tokenSent.length() > 0 &&
-                tokenSent == appToken) {
+            tokenSent == appToken) {
 
           clientAuthenticated[num] = true;
 
           sendAuthResponse(num);
 
           Serial.printf(
-                  "[WS %u] AUTH SUCCESS\n",
-                  num
+            "[WS %u] AUTH SUCCESS\n",
+            num
           );
 
         } else {
@@ -1058,8 +1050,8 @@ void handleWebSocketEvent(
           clientAuthenticated[num] = false;
 
           webSocket.sendTXT(
-                  num,
-                  "{\"event\":\"auth_failed\",\"message\":\"Invalid Token\"}"
+            num,
+            "{\"event\":\"auth_failed\",\"message\":\"Invalid Token\"}"
           );
 
           webSocket.disconnect(num);
@@ -1073,8 +1065,8 @@ void handleWebSocketEvent(
       if (!clientAuthenticated[num]) {
 
         webSocket.sendTXT(
-                num,
-                "{\"event\":\"error\",\"message\":\"Unauthorized\"}"
+          num,
+          "{\"event\":\"error\",\"message\":\"Unauthorized\"}"
         );
 
         return;
@@ -1087,9 +1079,9 @@ void handleWebSocketEvent(
       if (command != "PING") {
 
         Serial.printf(
-                "[WS %u] Command: %s\n",
-                num,
-                command.c_str()
+          "[WS %u] Command: %s\n",
+          num,
+          command.c_str()
         );
       }
 
@@ -1100,7 +1092,7 @@ void handleWebSocketEvent(
         webSocket.sendTXT(num, "PONG");
       }
 
-        // ARM
+      // ARM
 
       else if (command == "ARM") {
 
@@ -1114,7 +1106,7 @@ void handleWebSocketEvent(
 
         if (!prefs.putBool("armed", true)) {
           Serial.println(
-                  "[NVS] WARNING: Failed to save armed state"
+            "[NVS] WARNING: Failed to save armed state"
           );
         }
 
@@ -1126,7 +1118,7 @@ void handleWebSocketEvent(
         Serial.println("SYSTEM ARMED");
       }
 
-        // DISARM
+      // DISARM
 
       else if (command == "DISARM") {
 
@@ -1138,9 +1130,12 @@ void handleWebSocketEvent(
 
         resetPirState();
 
+        hasMotionTriggered = false;
+        lastMotionTriggerTime = 0;
+
         if (!prefs.putBool("armed", false)) {
           Serial.println(
-                  "[NVS] WARNING: Failed to save disarmed state"
+            "[NVS] WARNING: Failed to save disarmed state"
           );
         }
 
@@ -1152,7 +1147,7 @@ void handleWebSocketEvent(
         Serial.println("SYSTEM DISARMED");
       }
 
-        // SILENCE
+      // SILENCE
 
       else if (command == "SILENCE") {
 
@@ -1165,7 +1160,7 @@ void handleWebSocketEvent(
         updateLedIndicator();
 
         sendAuthenticated(
-                "{\"event\":\"buzzer_silenced\"}"
+          "{\"event\":\"buzzer_silenced\"}"
         );
 
         broadcastStatus();
@@ -1173,7 +1168,7 @@ void handleWebSocketEvent(
         Serial.println("ALARM SILENCED");
       }
 
-        // BUZZER ON
+      // BUZZER ON
 
       else if (command == "BUZZER_ON") {
 
@@ -1184,13 +1179,13 @@ void handleWebSocketEvent(
         updateBuzzer();
 
         sendAuthenticated(
-                "{\"event\":\"buzzer_on\"}"
+          "{\"event\":\"buzzer_on\"}"
         );
 
         broadcastStatus();
       }
 
-        // BUZZER OFF
+      // BUZZER OFF
 
       else if (command == "BUZZER_OFF") {
 
@@ -1199,13 +1194,13 @@ void handleWebSocketEvent(
         updateBuzzer();
 
         sendAuthenticated(
-                "{\"event\":\"buzzer_off\"}"
+          "{\"event\":\"buzzer_off\"}"
         );
 
         broadcastStatus();
       }
 
-        // SET ALARM TUNE
+      // SET ALARM TUNE
 
       else if (command.startsWith("SET_ALARM_TUNE:")) {
 
@@ -1220,13 +1215,13 @@ void handleWebSocketEvent(
           alarmTuneId = tuneId;
 
           bool saved = prefs.putString(
-                  "alarm_tune",
-                  arg
+            "alarm_tune",
+            arg
           );
 
           if (!saved) {
             Serial.println(
-                    "[NVS] Failed to save alarm tune"
+              "[NVS] Failed to save alarm tune"
             );
           }
 
@@ -1237,19 +1232,19 @@ void handleWebSocketEvent(
           updateBuzzer();
 
           sendAuthenticated(
-                  "{\"event\":\"alarm_tune_set\"}"
+            "{\"event\":\"alarm_tune_set\"}"
           );
 
         } else {
 
           webSocket.sendTXT(
-                  num,
-                  "{\"event\":\"error\",\"message\":\"Invalid tune\"}"
+            num,
+            "{\"event\":\"error\",\"message\":\"Invalid tune\"}"
           );
         }
       }
 
-        // PLAY TUNE
+      // PLAY TUNE
 
       else if (command.startsWith("PLAY_TUNE:")) {
 
@@ -1266,7 +1261,7 @@ void handleWebSocketEvent(
           updateBuzzer();
 
           sendAuthenticated(
-                  "{\"event\":\"tune_started\"}"
+            "{\"event\":\"tune_started\"}"
           );
 
           broadcastStatus();
@@ -1274,13 +1269,13 @@ void handleWebSocketEvent(
         } else {
 
           webSocket.sendTXT(
-                  num,
-                  "{\"event\":\"error\",\"message\":\"Invalid tune\"}"
+            num,
+            "{\"event\":\"error\",\"message\":\"Invalid tune\"}"
           );
         }
       }
 
-        // STOP TUNE
+      // STOP TUNE
 
       else if (command == "STOP_TUNE") {
 
@@ -1289,13 +1284,13 @@ void handleWebSocketEvent(
         updateBuzzer();
 
         sendAuthenticated(
-                "{\"event\":\"tune_stopped\"}"
+          "{\"event\":\"tune_stopped\"}"
         );
 
         broadcastStatus();
       }
 
-        // AUTO BUZZER ON
+      // AUTO BUZZER ON
 
       else if (command == "AUTO_BUZZER_ON") {
 
@@ -1306,13 +1301,13 @@ void handleWebSocketEvent(
         updateBuzzer();
 
         sendAuthenticated(
-                "{\"event\":\"auto_buzzer_on\"}"
+          "{\"event\":\"auto_buzzer_on\"}"
         );
 
         broadcastStatus();
       }
 
-        // AUTO BUZZER OFF
+      // AUTO BUZZER OFF
 
       else if (command == "AUTO_BUZZER_OFF") {
 
@@ -1323,26 +1318,26 @@ void handleWebSocketEvent(
         updateBuzzer();
 
         sendAuthenticated(
-                "{\"event\":\"auto_buzzer_off\"}"
+          "{\"event\":\"auto_buzzer_off\"}"
         );
 
         broadcastStatus();
       }
 
-        // STATUS
+      // STATUS
 
       else if (command == "STATUS") {
 
         broadcastStatus();
       }
 
-        // UNKNOWN COMMAND
+      // UNKNOWN COMMAND
 
       else {
 
         webSocket.sendTXT(
-                num,
-                "{\"event\":\"error\",\"message\":\"Unknown command\"}"
+          num,
+          "{\"event\":\"error\",\"message\":\"Unknown command\"}"
         );
       }
 
@@ -1369,7 +1364,7 @@ void startNetworkServices() {
     networkServicesStarted = true;
 
     Serial.println(
-            "[NETWORK] WebSocket started on port 81"
+      "[NETWORK] WebSocket started on port 81"
     );
   }
 
@@ -1380,13 +1375,13 @@ void startNetworkServices() {
       udpStarted = true;
 
       Serial.println(
-              "[NETWORK] UDP discovery started on port 4210"
+        "[NETWORK] UDP discovery started on port 4210"
       );
 
     } else {
 
       Serial.println(
-              "[NETWORK] UDP initialization failed"
+        "[NETWORK] UDP initialization failed"
       );
     }
   }
@@ -1420,13 +1415,10 @@ void handleUdpDiscovery() {
     IPAddress remoteIP = udp.remoteIP();
     IPAddress apIP = WiFi.softAPIP();
 
-    // Reply with the address belonging to the interface the phone used.
-    // Otherwise a phone connected directly to the ESP32 AP could receive
-    // the router-side IP and fail to open the WebSocket.
     bool requestCameFromSetupAP =
-            remoteIP[0] == apIP[0] &&
-            remoteIP[1] == apIP[1] &&
-            remoteIP[2] == apIP[2];
+      remoteIP[0] == apIP[0] &&
+      remoteIP[1] == apIP[1] &&
+      remoteIP[2] == apIP[2];
 
     if (requestCameFromSetupAP || WiFi.status() != WL_CONNECTED) {
       deviceIP = apIP;
@@ -1435,14 +1427,14 @@ void handleUdpDiscovery() {
     }
 
     String reply =
-            "ESP32_ALARM_DISCOVERY:" +
-                    deviceIP.toString() +
-                    ":" +
-                    String(WS_PORT);
+      "ESP32_ALARM_DISCOVERY:" +
+      deviceIP.toString() +
+      ":" +
+      String(WS_PORT);
 
     if (udp.beginPacket(
-            udp.remoteIP(),
-            udp.remotePort()
+      udp.remoteIP(),
+      udp.remotePort()
     )) {
 
       udp.print(reply);
@@ -1450,7 +1442,7 @@ void handleUdpDiscovery() {
       udp.endPacket();
 
       Serial.println(
-              "[UDP] Discovery response sent"
+        "[UDP] Discovery response sent"
       );
     }
   }
@@ -1522,9 +1514,9 @@ button {
 )rawliteral";
 
   portalServer.send(
-          200,
-          "text/html; charset=utf-8",
-          html
+    200,
+    "text/html; charset=utf-8",
+    html
   );
 }
 
@@ -1535,12 +1527,12 @@ button {
 void handlePortalSave() {
 
   if (!portalServer.hasArg("ssid") ||
-          !portalServer.hasArg("token")) {
+      !portalServer.hasArg("token")) {
 
     portalServer.send(
-            400,
-            "text/plain",
-            "Missing Arguments"
+      400,
+      "text/plain",
+      "Missing Arguments"
     );
 
     return;
@@ -1554,57 +1546,57 @@ void handlePortalSave() {
   newToken.trim();
 
   if (newSsid.length() == 0 ||
-          newSsid.length() > 32 ||
-          newPass.length() > 63 ||
-          newToken.length() == 0 ||
-          newToken.length() > 128) {
+      newSsid.length() > 32 ||
+      newPass.length() > 63 ||
+      newToken.length() == 0 ||
+      newToken.length() > 128) {
 
     portalServer.send(
-            400,
-            "text/plain",
-            "Invalid settings"
+      400,
+      "text/plain",
+      "Invalid settings"
     );
 
     return;
   }
 
   bool a = prefs.putString(
-          "wifi_ssid",
-          newSsid
+    "wifi_ssid",
+    newSsid
   ) > 0;
 
   bool b = prefs.putString(
-          "wifi_pass",
-          newPass
+    "wifi_pass",
+    newPass
   ) > 0;
 
   bool c = prefs.putString(
-          "app_token",
-          newToken
+    "app_token",
+    newToken
   ) > 0;
 
   if (!a || !b || !c) {
 
     portalServer.send(
-            500,
-            "text/plain",
-            "Settings save failed"
+      500,
+      "text/plain",
+      "Settings save failed"
     );
 
     return;
   }
 
   portalServer.send(
-          200,
-          "text/html",
-          "<html dir='rtl'><body style='text-align:center;background:#0F172A;color:white;padding:40px'><h2>تم حفظ البيانات بنجاح</h2><p>جاري إعادة تشغيل الجهاز...</p></body></html>"
+    200,
+    "text/html",
+    "<html dir='rtl'><body style='text-align:center;background:#0F172A;color:white;padding:40px'><h2>تم حفظ البيانات بنجاح</h2><p>جاري إعادة تشغيل الجهاز...</p></body></html>"
   );
 
   scheduleRestart();
 }
 
 // ==========================================================
-// ACCESS POINT - ALWAYS AVAILABLE ALONGSIDE ROUTER STA
+// ACCESS POINT
 // ==========================================================
 
 void startAccessPoint() {
@@ -1620,8 +1612,6 @@ void startAccessPoint() {
 
   lastAPAttempt = now;
 
-  // AP+STA is intentional: the setup network must remain available
-  // while the ESP32 connects/reconnects to the configured router.
   WiFi.mode(WIFI_AP_STA);
   WiFi.setSleep(false);
 
@@ -1646,6 +1636,7 @@ void startAccessPoint() {
     portalServer.on("/", HTTP_GET, handlePortalRoot);
     portalServer.on("/save", HTTP_POST, handlePortalSave);
     portalServer.begin();
+
     portalStarted = true;
 
     Serial.println("[AP] Configuration portal started on port 80");
@@ -1653,20 +1644,15 @@ void startAccessPoint() {
 }
 
 // ==========================================================
-// WIFI MANAGEMENT - NON-BLOCKING, LONG-OUTAGE RECOVERY
+// WIFI MANAGEMENT
 // ==========================================================
 
 void beginConfiguredWiFiConnection() {
 
   if (wifiSsid.length() == 0) return;
 
-  // AP+STA mode and auto-reconnect are configured once during setup.
-  // Do not reconfigure the Wi-Fi mode while recovering the STA link.
   Serial.printf("[WIFI] Starting connection to: %s\n", wifiSsid.c_str());
 
-  // This function is called only when no previous attempt is active,
-  // or after the previous attempt was explicitly aborted and given time
-  // to settle. This prevents: "sta is connecting, cannot set config".
   WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
 
   wifiAttemptStartedAt = millis();
@@ -1678,8 +1664,6 @@ void maintainWiFi() {
 
   uint32_t now = millis();
 
-  // The ESP32 setup AP is persistent. A failed STA connection must never
-  // disable the local network or the configuration portal.
   if (!apStarted) {
     startAccessPoint();
   }
@@ -1693,7 +1677,9 @@ void maintainWiFi() {
   if (status == WL_CONNECTED) {
 
     if (!wifiEverConnected) {
+
       wifiEverConnected = true;
+
       Serial.println("[WIFI] ROUTER CONNECTED");
       Serial.print("[WIFI] Router IP: ");
       Serial.println(WiFi.localIP());
@@ -1704,15 +1690,14 @@ void maintainWiFi() {
     wifiAttemptInProgress = false;
     wifiRecoveryDisconnectIssued = false;
     wifiNextRetryAt = 0;
+
     return;
   }
 
   if (wifiEverConnected) {
+
     wifiEverConnected = false;
 
-    // Disable any residual STA reconnect attempt before scheduling our own.
-    // Auto-reconnect is disabled in setup(), so only this state machine
-    // controls when WiFi.begin() is called.
     WiFi.disconnect(false, false);
 
     wifiAttemptInProgress = false;
@@ -1721,38 +1706,37 @@ void maintainWiFi() {
 
     Serial.println("[WIFI] Router connection lost; setup AP remains active");
     Serial.println("[WIFI] STA retry scheduled");
+
     return;
   }
 
-  // First attempt is started in setup(). While the driver reports an
-  // ongoing attempt, do not call begin()/reconnect() again.
   if (wifiAttemptInProgress) {
 
     if (now - wifiAttemptStartedAt < WIFI_CONNECT_TIMEOUT_MS) {
       return;
     }
 
-    // The station has exceeded its connection window. Abort exactly once,
-    // preserve the AP, then wait before applying credentials again.
     if (!wifiRecoveryDisconnectIssued) {
 
       Serial.println("[WIFI] Connection attempt timed out; resetting STA only");
 
-      WiFi.disconnect(false, false); // keep radio/AP on; do not erase credentials
+      WiFi.disconnect(false, false);
+
       wifiRecoveryDisconnectIssued = true;
       wifiAttemptInProgress = false;
       wifiNextRetryAt = now + WIFI_RETRY_DELAY_MS;
+
       return;
     }
   }
 
-  // millis() wrap-safe deadline check.
-  if (wifiNextRetryAt != 0 && (int32_t)(now - wifiNextRetryAt) < 0) {
+  if (wifiNextRetryAt != 0 &&
+      (int32_t)(now - wifiNextRetryAt) < 0) {
     return;
   }
 
-  // Retry forever, but only one attempt at a time. The AP remains active.
   wifiNextRetryAt = 0;
+
   beginConfiguredWiFiConnection();
 }
 
@@ -1772,7 +1756,7 @@ void checkPhysicalButton() {
   uint32_t now = millis();
 
   bool rawPressed =
-          digitalRead(BUTTON_PIN) == LOW;
+    digitalRead(BUTTON_PIN) == LOW;
 
   if (rawPressed != buttonRawState) {
 
@@ -1804,13 +1788,13 @@ void checkPhysicalButton() {
   }
 
   if (buttonStableState &&
-          !buttonResetTriggered &&
-          now - buttonPressStart >= BUTTON_LONG_PRESS_MS) {
+      !buttonResetTriggered &&
+      now - buttonPressStart >= BUTTON_LONG_PRESS_MS) {
 
     buttonResetTriggered = true;
 
     Serial.println(
-            "[RESET] Clearing WiFi and token settings"
+      "[RESET] Clearing WiFi and token settings"
     );
 
     stopBuzzerEngine();
@@ -1843,37 +1827,37 @@ void checkSystemHealth() {
 
   Serial.println();
   Serial.println(
-          "========== SYSTEM HEALTH =========="
+    "========== SYSTEM HEALTH =========="
   );
 
   Serial.printf(
-          "Free Heap: %u bytes\n",
-          freeHeap
+    "Free Heap: %u bytes\n",
+    freeHeap
   );
 
   Serial.printf(
-          "Minimum Heap: %u bytes\n",
-          minimumHeap
+    "Minimum Heap: %u bytes\n",
+    minimumHeap
   );
 
   Serial.printf(
-          "WiFi Status: %d\n",
-          WiFi.status()
+    "WiFi Status: %d\n",
+    WiFi.status()
   );
 
   Serial.printf(
-          "PIR State: %d\n",
-          (int)pirState
+    "PIR State: %d\n",
+    (int)pirState
   );
 
   Serial.printf(
-          "Alarm: %s\n",
-          alarmTriggered ? "ACTIVE" : "INACTIVE"
+    "Alarm: %s\n",
+    alarmTriggered ? "ACTIVE" : "INACTIVE"
   );
 
   Serial.printf(
-          "Armed: %s\n",
-          armed ? "YES" : "NO"
+    "Armed: %s\n",
+    armed ? "YES" : "NO"
   );
 
   uint8_t count = 0;
@@ -1886,8 +1870,8 @@ void checkSystemHealth() {
   }
 
   Serial.printf(
-          "Authenticated Clients: %u\n",
-          count
+    "Authenticated Clients: %u\n",
+    count
   );
 
   if (freeHeap < 20000UL) {
@@ -1895,7 +1879,7 @@ void checkSystemHealth() {
   }
 
   Serial.println(
-          "==================================="
+    "==================================="
   );
 }
 
@@ -1912,19 +1896,19 @@ void setup() {
   Serial.println();
 
   Serial.println(
-          "===================================="
+    "===================================="
   );
 
   Serial.println(
-          "ESP32 SECURE ALARM SYSTEM V6.2"
+    "ESP32 SECURE ALARM SYSTEM V6.3"
   );
 
   Serial.println(
-          "TONE NOTE FIX + LEDC COMPATIBILITY"
+    "FAST PIR DETECTION + LEDC COMPATIBILITY"
   );
 
   Serial.println(
-          "===================================="
+    "===================================="
   );
 
   // HARDWARE
@@ -1938,8 +1922,8 @@ void setup() {
   buzzerStop();
 
   pinMode(
-          PIR_PIN,
-          INPUT_PULLDOWN
+    PIR_PIN,
+    INPUT_PULLDOWN
   );
 
   pinMode(LED_PIN, OUTPUT);
@@ -1947,8 +1931,8 @@ void setup() {
   digitalWrite(LED_PIN, LOW);
 
   pinMode(
-          BUTTON_PIN,
-          INPUT_PULLUP
+    BUTTON_PIN,
+    INPUT_PULLUP
   );
 
   // PREFERENCES
@@ -1956,7 +1940,7 @@ void setup() {
   if (!prefs.begin("esp32alarm", false)) {
 
     Serial.println(
-            "[FATAL] Preferences initialization failed"
+      "[FATAL] Preferences initialization failed"
     );
 
     while (true) {
@@ -1968,33 +1952,33 @@ void setup() {
   }
 
   wifiSsid = prefs.getString(
-          "wifi_ssid",
-          ""
+    "wifi_ssid",
+    ""
   );
 
   wifiPass = prefs.getString(
-          "wifi_pass",
-          ""
+    "wifi_pass",
+    ""
   );
 
   appToken = prefs.getString(
-          "app_token",
-          DEFAULT_TOKEN
+    "app_token",
+    DEFAULT_TOKEN
   );
 
   armed = prefs.getBool(
-          "armed",
-          false
+    "armed",
+    false
   );
 
   autoBuzzerEnabled = prefs.getBool(
-          "auto_buzzer",
-          true
+    "auto_buzzer",
+    true
   );
 
   String savedTune = prefs.getString(
-          "alarm_tune",
-          "ALARM"
+    "alarm_tune",
+    "ALARM"
   );
 
   if (!parseTuneId(savedTune, alarmTuneId)) {
@@ -2002,8 +1986,8 @@ void setup() {
   }
 
   bootId = String(
-          ESP.getEfuseMac(),
-          HEX
+    ESP.getEfuseMac(),
+    HEX
   );
 
   // PIR INITIALIZATION
@@ -2018,14 +2002,13 @@ void setup() {
   pirHighTimerActive = false;
 
   // WIFI INITIALIZATION
-  // Always start AP+STA so the ESP32 setup network remains reachable
-  // while the router is unavailable and while STA reconnects.
 
   WiFi.persistent(false);
-  // Reconnection is managed by maintainWiFi(); disabling the driver's
-  // independent retry loop prevents it racing with WiFi.begin().
+
   WiFi.setAutoReconnect(false);
+
   WiFi.setSleep(false);
+
   WiFi.mode(WIFI_AP_STA);
 
   startAccessPoint();
@@ -2033,6 +2016,7 @@ void setup() {
   if (wifiSsid.length() > 0) {
 
     Serial.printf("[WIFI] Saved router: %s\n", wifiSsid.c_str());
+
     beginConfiguredWiFiConnection();
 
   } else {
@@ -2053,28 +2037,30 @@ void setup() {
   Serial.println();
 
   Serial.println(
-          "===================================="
+    "===================================="
   );
 
   Serial.println(
-          "SYSTEM INITIALIZED"
+    "SYSTEM INITIALIZED"
   );
 
   Serial.println("WebSocket: 81");
   Serial.println("UDP: 4210");
   Serial.println("Portal: 80");
 
+  Serial.println("PIR warmup: 3 seconds");
+  Serial.println("PIR initial LOW: 100 ms");
+  Serial.println("PIR motion confirmation: 50 ms");
+  Serial.println("PIR rearm LOW: 100 ms");
+  Serial.println("PIR cooldown: 1 second");
+
   Serial.println(
-          "PIR warmup: 60 seconds"
+    armed ? "SYSTEM RESTORED: ARMED" :
+            "SYSTEM RESTORED: DISARMED"
   );
 
   Serial.println(
-          armed ? "SYSTEM RESTORED: ARMED" :
-                  "SYSTEM RESTORED: DISARMED"
-  );
-
-  Serial.println(
-          "===================================="
+    "===================================="
   );
 }
 
