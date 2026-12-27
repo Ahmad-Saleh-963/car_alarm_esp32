@@ -130,11 +130,18 @@ object Esp32Discovery {
                         ipv4BroadcastAddress(it.address, it.prefixLength)
                     } + InetAddress.getByName("255.255.255.255")).distinct()
                     val probe = "DISCOVER_ESP32_ALARM".toByteArray(Charsets.UTF_8)
-                    destinations.forEach { destination ->
-                        udpSocket.send(DatagramPacket(probe, probe.size, destination, 4210))
+                    
+                    // Send probes twice with a small delay for guaranteed reception
+                    repeat(2) {
+                        destinations.forEach { destination ->
+                            try {
+                                udpSocket.send(DatagramPacket(probe, probe.size, destination, 4210))
+                            } catch (_: IOException) {}
+                        }
+                        try { Thread.sleep(150) } catch (_: InterruptedException) {}
                     }
 
-                    val deadline = SystemClock.elapsedRealtime() + 900
+                    val deadline = SystemClock.elapsedRealtime() + 1200
                     val buffer = ByteArray(256)
                     val packet = DatagramPacket(buffer, buffer.size)
                     while (SystemClock.elapsedRealtime() < deadline) {
@@ -142,7 +149,7 @@ object Esp32Discovery {
                         try {
                             udpSocket.receive(packet)
                         } catch (_: SocketTimeoutException) {
-                            break
+                            continue
                         }
                         val reply = String(packet.data, 0, packet.length, Charsets.UTF_8).trim()
                         parseDiscoveryReply(reply, packet.address)?.let { return it }

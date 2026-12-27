@@ -38,6 +38,7 @@ import com.ahmad.esp32alarm.R
 import com.ahmad.esp32alarm.model.BuzzerTune
 import com.ahmad.esp32alarm.receivers.BootReceiver
 import com.ahmad.esp32alarm.storage.SecurePreferences
+import com.ahmad.esp32alarm.utils.Esp32Discovery
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -532,9 +533,25 @@ class AlarmSocketService : Service() {
                     if (!isCurrent(webSocket, generation)) return
                     clearSocket(webSocket, generation)
                     Log.e(TAG, "WebSocket failure", t)
-                    updateServiceStatus("فشل الاتصال بـ ESP32", connected = false, auth = false)
-                    showStatusNotification("خطأ في الاتصال", "تعذر الاتصال بـ ESP32 على العنوان $host")
-                    scheduleReconnect()
+                    updateServiceStatus("فشل الاتصال - جاري إعادة البحث التلقائي عن ESP32...", connected = false, auth = false)
+                    
+                    Thread {
+                        try {
+                            val discovered = kotlinx.coroutines.runBlocking { Esp32Discovery.find(applicationContext) }
+                            if (!discovered.isNullOrBlank() && discovered != host) {
+                                Log.i(TAG, "Auto-discovered new ESP32 IP: $discovered (old: $host)")
+                                host = discovered
+                                try {
+                                    securePreferences.save(host, token)
+                                } catch (_: Exception) {}
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Auto-discovery error on failure", e)
+                        }
+                        handler.post {
+                            scheduleReconnect()
+                        }
+                    }.start()
                 }
             }
         )
@@ -543,10 +560,24 @@ class AlarmSocketService : Service() {
         if (newSocket != null) {
             val timeoutTask = Runnable {
                 if (isCurrent(newSocket, generation) && !authenticated) {
-                    Log.w(TAG, "ESP32 authentication timed out; reconnecting")
+                    Log.w(TAG, "ESP32 authentication timed out; rediscovering and reconnecting")
                     clearSocket(newSocket, generation)
                     newSocket.cancel()
-                    scheduleReconnect()
+                    
+                    Thread {
+                        try {
+                            val discovered = kotlinx.coroutines.runBlocking { Esp32Discovery.find(applicationContext) }
+                            if (!discovered.isNullOrBlank() && discovered != host) {
+                                host = discovered
+                                try {
+                                    securePreferences.save(host, token)
+                                } catch (_: Exception) {}
+                            }
+                        } catch (_: Exception) {}
+                        handler.post {
+                            scheduleReconnect()
+                        }
+                    }.start()
                 }
             }
             authenticationTimeoutTask = timeoutTask
@@ -572,13 +603,68 @@ class AlarmSocketService : Service() {
     // ---------------- MESSAGE HANDLING ----------------
 
     private fun handleMessage(webSocket: WebSocket, text: String) {
-        if (text == "PONG") {
+        val trimmed = text.trim()
+        if (trimmed == "PONG") {
             lastPongTime = System.currentTimeMillis()
             return
         }
 
+        // Handle plain text protocol from ESP32
+        if (!trimmed.startsWith("{")) {
+            when {
+                trimmed == "AUTH_OK" || trimmed == "OK" -> {
+                    authenticated = true
+                    authenticationTimeoutTask?.let { handler.removeCallbacks(it) }
+                    authenticationTimeoutTask = null
+                    reconnectDelay = 1000L
+                    lastAuthTime = System.currentTimeMillis()
+                    lastPongTime = lastAuthTime
+
+                    updateServiceStatus("متصل بنجاح - نظام الحماية نشط", connected = true, auth = true)
+                    showStatusNotification("اتصال ناجح", "تم الاتصال بنجاح بـ ESP32 والمصادقة بنجاح ✅")
+
+                    startHeartbeat()
+                    webSocket.send("STATUS")
+                    flushPendingCommands(webSocket)
+                }
+
+                trimmed == "AUTH_FAIL" -> {
+                    authenticated = false
+                    updateServiceStatus("فشل التحقق من كلمة المرور", connected = true, auth = false)
+                    showStatusNotification("فشل المصادقة", "كلمة مرور ESP32 غير صحيحة ❌")
+                    stopMonitoring()
+                }
+
+                trimmed.startsWith("ALARM") || trimmed == "MOTION" || trimmed == "TRIGGERED" -> {
+                    if (!authenticated) return
+                    val fakeJson = JSONObject().apply {
+                        put("sequence", System.currentTimeMillis())
+                        put("boot_id", "esp32")
+                    }
+                    handleMotion(webSocket, fakeJson)
+                }
+
+                trimmed == "ARMED" -> {
+                    updateServiceStatus("نظام الحماية مفعل (ARMED)", connected = true, auth = true)
+                    getSharedPreferences("service_state", MODE_PRIVATE).edit { putBoolean("is_armed", true) }
+                }
+
+                trimmed == "DISARMED" -> {
+                    updateServiceStatus("نظام الحماية معطل (DISARMED)", connected = true, auth = true)
+                    getSharedPreferences("service_state", MODE_PRIVATE).edit { putBoolean("is_armed", false) }
+                    stopSirenSound()
+                }
+
+                trimmed.startsWith("SENSOR_MODE_CONFIRMED") -> {
+                    val mode = trimmed.substringAfter(":")
+                    updateServiceStatus("تم تأكيد نظام الاستشعار: $mode", connected = true, auth = true)
+                }
+            }
+            return
+        }
+
         try {
-            val json = JSONObject(text)
+            val json = JSONObject(trimmed)
 
             when (json.optString("event")) {
                 "connected" -> {

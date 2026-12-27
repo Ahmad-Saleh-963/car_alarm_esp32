@@ -29,6 +29,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,9 +58,12 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -104,9 +109,12 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -119,6 +127,8 @@ import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.ahmad.esp32alarm.model.BuzzerTune
 import com.ahmad.esp32alarm.model.EspDevice
+import com.ahmad.esp32alarm.model.SensorType
+import com.ahmad.esp32alarm.model.getWiringInfo
 import com.ahmad.esp32alarm.service.AlarmSocketService
 import com.ahmad.esp32alarm.storage.SecurePreferences
 import com.ahmad.esp32alarm.ui.components.LiquidGlassBackgroundMesh
@@ -321,6 +331,8 @@ fun AlarmDashboard(
     var scanFoundIp by remember { mutableStateOf(false) }
     var showAddDeviceDialog by remember { mutableStateOf(false) }
     var showGuideDialog by remember { mutableStateOf(false) }
+    var showWiringGuideDialog by remember { mutableStateOf(false) }
+    var activeWiringGuideSensorType by remember { mutableStateOf<SensorType?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var editingDevice by remember { mutableStateOf<EspDevice?>(null) }
     var devicePendingDeletion by remember { mutableStateOf<EspDevice?>(null) }
@@ -693,6 +705,25 @@ fun AlarmDashboard(
                         Box(Modifier.width(2.dp))
 
                         IconButton(
+                            onClick = {
+                                activeWiringGuideSensorType = selectedDevice?.sensorType ?: SensorType.MOTION_THERMAL
+                                showWiringGuideDialog = true
+                            },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFE2E8F0).copy(alpha = 0.95f))
+                        ) {
+                            Icon(
+                                Icons.Default.Memory,
+                                contentDescription = "دليل التوصيل والكود",
+                                tint = MithaqTokens.PrimaryBlue,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Box(Modifier.width(2.dp))
+
+                        IconButton(
                             onClick = { showAddDeviceDialog = true },
                             modifier = Modifier
                                 .size(40.dp)
@@ -751,15 +782,56 @@ fun AlarmDashboard(
                                         fontWeight = FontWeight.Bold,
                                         color = if (isSelected) MithaqTokens.PrimaryText else MithaqTokens.SecondaryText
                                     )
-                                    Text(
-                                        dev.host,
-                                        fontSize = 10.sp,
-                                        color = MithaqTokens.SecondaryText
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            dev.host,
+                                            fontSize = 10.sp,
+                                            color = MithaqTokens.SecondaryText
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(MithaqTokens.PrimaryBlue.copy(alpha = 0.12f))
+                                                .clickable {
+                                                    activeWiringGuideSensorType = dev.sensorType
+                                                    showWiringGuideDialog = true
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                when (dev.sensorType) {
+                                                    SensorType.MOTION_THERMAL -> "👁️ حركة"
+                                                    SensorType.VIBRATION -> "⚡ اهتزاز"
+                                                    SensorType.DUAL_MOTION_VIBRATION -> "🛡️ مزدوج"
+                                                    else -> "📡 حساس"
+                                                },
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MithaqTokens.PrimaryBlue
+                                            )
+                                        }
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        activeWiringGuideSensorType = dev.sensorType
+                                        showWiringGuideDialog = true
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Info,
+                                        contentDescription = "طريقة التوصيل",
+                                        tint = MithaqTokens.PrimaryBlue,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                                 IconButton(
                                     onClick = { editingDevice = dev },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(30.dp)
                                 ) {
                                     Icon(
                                         Icons.Default.Edit,
@@ -1010,6 +1082,129 @@ fun AlarmDashboard(
                                 addLog("تحديث الحالة", LogType.INFO)
                             }
                         )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // =========================================================================
+            // LIVE SENSOR SYSTEM MODE SELECTOR (DYNAMIC REAL-TIME CONTROL)
+            // =========================================================================
+            selectedDevice?.let { currentDev ->
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    customBorderColor = MithaqTokens.PrimaryBlue.copy(alpha = 0.35f),
+                    elevation = MithaqTokens.ElevationLow
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MithaqTokens.PrimaryBlue.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Memory,
+                                        contentDescription = null,
+                                        tint = MithaqTokens.PrimaryBlue,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        "نظام الاستشعار المباشر بالجهاز",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MithaqTokens.PrimaryText
+                                    )
+                                    Text(
+                                        "اختر النظام الفعّال للتحكم الفوري بالـ ESP32",
+                                        fontSize = 9.sp,
+                                        color = MithaqTokens.SecondaryText
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    activeWiringGuideSensorType = currentDev.sensorType
+                                    showWiringGuideDialog = true
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Info,
+                                    contentDescription = "دليل التوصيل والكود",
+                                    tint = MithaqTokens.PrimaryBlue,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFFE2E8F0).copy(alpha = 0.65f))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            listOf(
+                                SensorType.MOTION_THERMAL to "👁️ حركة (PIR)",
+                                SensorType.VIBRATION to "⚡ اهتزاز (SW420)",
+                                SensorType.DUAL_MOTION_VIBRATION to "🛡️ نظام مزدوج"
+                            ).forEach { (sensorType, title) ->
+                                val isSelected = currentDev.sensorType == sensorType
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isSelected) MithaqTokens.PrimaryBlue else Color.Transparent
+                                        )
+                                        .clickable {
+                                            if (currentDev.sensorType != sensorType) {
+                                                val updatedDev = currentDev.copy(sensorType = sensorType)
+                                                val updatedList = devices.map { if (it.id == currentDev.id) updatedDev else it }
+                                                if (persistDeviceList(updatedList)) {
+                                                    selectedDevice = updatedDev
+                                                    if (monitoring && isAuthenticated) {
+                                                        onCommand("SET_SENSOR_MODE:${sensorType.id}")
+                                                    }
+                                                    addLog("تم تحويل نظام الاستشعار المباشر إلى: ${sensorType.displayName}", LogType.SUCCESS)
+                                                    Toast.makeText(context, "تم تحويل النظام الفعال إلى: ${sensorType.displayName}", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        title,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) MithaqTokens.White else MithaqTokens.PrimaryText
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1682,6 +1877,7 @@ fun AlarmDashboard(
             var newName by remember { mutableStateOf("") }
             var newHost by remember { mutableStateOf("") }
             var newToken by remember { mutableStateOf("") }
+            var newSensorType by remember { mutableStateOf(SensorType.MOTION_THERMAL) }
             var newPasswordVisible by remember { mutableStateOf(false) }
             var addScanMessage by remember { mutableStateOf("") }
             var addScanFound by remember { mutableStateOf(false) }
@@ -1689,7 +1885,7 @@ fun AlarmDashboard(
             AlertDialog(
                 onDismissRequest = { showAddDeviceDialog = false },
                 containerColor = Color(0xFFF8FAFC).copy(alpha = 0.95f),
-                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp),
                 shape = RoundedCornerShape(28.dp),
                 title = {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -1709,7 +1905,7 @@ fun AlarmDashboard(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("إضافة جهاز جديد", color = MithaqTokens.PrimaryText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                                Text("ربط جهاز ESP32 بجهازك", color = MithaqTokens.SecondaryText, fontSize = 10.sp)
+                                Text("ربط جهاز ESP32 واختيار نوع الحساس", color = MithaqTokens.SecondaryText, fontSize = 10.sp)
                             }
                         }
                     }
@@ -1732,6 +1928,87 @@ fun AlarmDashboard(
                                 textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp),
                                 shape = RoundedCornerShape(14.dp)
                             )
+
+                            // SENSOR TYPE SELECTION
+                            Text(
+                                "نوع الحساس المربوط بالمنظومة:",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MithaqTokens.PrimaryText
+                            )
+
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    SensorType.MOTION_THERMAL to Pair("👁️ حساس حركة حراري (PIR HC-SR501)", "مطابق للصورة: لكشف حركة الأشخاص والأجسام"),
+                                    SensorType.VIBRATION to Pair("⚡ حساس اهتزاز وصدمات (SW-420)", "لكشف الضربات والاهتزازات على الجسم المحمي"),
+                                    SensorType.DUAL_MOTION_VIBRATION to Pair("🛡️ نظام أمني مزدوج (حركة + اهتزاز)", "تكامل تام ومتزامن بين الحساسين لأقصى درجات الحماية")
+                                ).forEach { (type, info) ->
+                                    val isSelected = newSensorType == type
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (isSelected) MithaqTokens.PrimaryBlue.copy(alpha = 0.10f)
+                                                else Color.White
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (isSelected) MithaqTokens.PrimaryBlue else Color(0xFFE2E8F0),
+                                                RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable { newSensorType = type }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clip(CircleShape)
+                                                .border(
+                                                    2.dp,
+                                                    if (isSelected) MithaqTokens.PrimaryBlue else MithaqTokens.MutedText,
+                                                    CircleShape
+                                                )
+                                                .background(
+                                                    if (isSelected) MithaqTokens.PrimaryBlue else Color.Transparent
+                                                )
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                info.first,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) MithaqTokens.PrimaryBlue else MithaqTokens.PrimaryText
+                                            )
+                                            Text(
+                                                info.second,
+                                                fontSize = 10.sp,
+                                                color = MithaqTokens.SecondaryText
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // View Wiring Guide Button inside Add Dialog
+                            OutlinedButton(
+                                onClick = {
+                                    activeWiringGuideSensorType = newSensorType
+                                    showWiringGuideDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MithaqTokens.PrimaryBlue),
+                                contentPadding = PaddingValues(vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Default.Memory, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("عرض دليل التوصيل الإلكتروني والكود 🛠️", fontSize = 11.sp, color = MithaqTokens.PrimaryBlue, fontWeight = FontWeight.Bold)
+                            }
 
                             LiquidGlassCard(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1861,7 +2138,8 @@ fun AlarmDashboard(
                                 val newDev = EspDevice(
                                     name = newName.trim(),
                                     host = newHost.trim(),
-                                    token = newToken.trim()
+                                    token = newToken.trim(),
+                                    sensorType = newSensorType
                                 )
                                 val updated = devices + newDev
                                 if (persistDeviceList(updated)) {
@@ -1891,12 +2169,13 @@ fun AlarmDashboard(
             var editName by remember { mutableStateOf(dev.name) }
             var editHost by remember { mutableStateOf(dev.host) }
             var editToken by remember { mutableStateOf(dev.token) }
+            var editSensorType by remember(dev.id) { mutableStateOf(dev.sensorType) }
             var editPasswordVisible by remember(dev.id) { mutableStateOf(false) }
 
             AlertDialog(
                 onDismissRequest = { editingDevice = null },
                 containerColor = Color(0xFFF8FAFC).copy(alpha = 0.95f),
-                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp),
                 shape = RoundedCornerShape(28.dp),
                 title = {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -1948,6 +2227,87 @@ fun AlarmDashboard(
                                 singleLine = true,
                                 textStyle = TextStyle(color = MithaqTokens.PrimaryText, fontSize = 14.sp)
                             )
+
+                            // SENSOR TYPE SELECTION
+                            Text(
+                                "نوع الحساس المربوط بالمنظومة:",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MithaqTokens.PrimaryText
+                            )
+
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    SensorType.MOTION_THERMAL to Pair("👁️ حساس حركة حراري (PIR HC-SR501)", "مطابق للصورة: لكشف حركة الأشخاص والأجسام"),
+                                    SensorType.VIBRATION to Pair("⚡ حساس اهتزاز وصدمات (SW-420)", "لكشف الضربات والاهتزازات على الجسم المحمي"),
+                                    SensorType.DUAL_MOTION_VIBRATION to Pair("🛡️ نظام أمني مزدوج (حركة + اهتزاز)", "تكامل تام ومتزامن بين الحساسين لأقصى درجات الحماية")
+                                ).forEach { (type, info) ->
+                                    val isSelected = editSensorType == type
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (isSelected) MithaqTokens.PrimaryBlue.copy(alpha = 0.10f)
+                                                else Color.White
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (isSelected) MithaqTokens.PrimaryBlue else Color(0xFFE2E8F0),
+                                                RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable { editSensorType = type }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clip(CircleShape)
+                                                .border(
+                                                    2.dp,
+                                                    if (isSelected) MithaqTokens.PrimaryBlue else MithaqTokens.MutedText,
+                                                    CircleShape
+                                                )
+                                                .background(
+                                                    if (isSelected) MithaqTokens.PrimaryBlue else Color.Transparent
+                                                )
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                info.first,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) MithaqTokens.PrimaryBlue else MithaqTokens.PrimaryText
+                                            )
+                                            Text(
+                                                info.second,
+                                                fontSize = 10.sp,
+                                                color = MithaqTokens.SecondaryText
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // View Wiring Guide Button inside Edit Dialog
+                            OutlinedButton(
+                                onClick = {
+                                    activeWiringGuideSensorType = editSensorType
+                                    showWiringGuideDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MithaqTokens.PrimaryBlue),
+                                contentPadding = PaddingValues(vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Default.Memory, contentDescription = null, tint = MithaqTokens.PrimaryBlue, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("عرض دليل التوصيل الإلكتروني والكود 🛠️", fontSize = 11.sp, color = MithaqTokens.PrimaryBlue, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 },
@@ -1957,7 +2317,8 @@ fun AlarmDashboard(
                             val updatedDevice = dev.copy(
                                 name = editName.trim(),
                                 host = editHost.trim(),
-                                token = editToken.trim()
+                                token = editToken.trim(),
+                                sensorType = editSensorType
                             )
                             val updatedList = devices.map {
                                 if (it.id == dev.id) updatedDevice else it
@@ -2093,6 +2454,14 @@ fun AlarmDashboard(
                         Text("فهمت، شكراً", color = MithaqTokens.White, fontWeight = FontWeight.Bold)
                     }
                 }
+            )
+        }
+
+        // Sensor Wiring & Code Guide Dialog
+        if (showWiringGuideDialog) {
+            SensorWiringGuideDialog(
+                initialSensorType = activeWiringGuideSensorType ?: SensorType.MOTION_THERMAL,
+                onDismiss = { showWiringGuideDialog = false }
             )
         }
 
@@ -2473,3 +2842,266 @@ fun ModernGridCard(
         }
     }
 }
+
+@Composable
+fun SensorWiringGuideDialog(
+    initialSensorType: SensorType,
+    onDismiss: () -> Unit
+) {
+    var selectedTab by remember { mutableStateOf(initialSensorType) }
+    val wiringInfo = selectedTab.getWiringInfo()
+    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFFF8FAFC).copy(alpha = 0.98f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 520.dp),
+        shape = RoundedCornerShape(28.dp),
+        title = {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MithaqTokens.PrimaryBlue.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Memory,
+                            contentDescription = null,
+                            tint = MithaqTokens.PrimaryBlue,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "دليل توصيل الحساسات و ESP32",
+                            color = MithaqTokens.PrimaryText,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "خارطة التوصيل الإلكتروني والكود البرمجي الصحيح",
+                            color = MithaqTokens.SecondaryText,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        },
+        text = {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // TAB SELECTOR
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFFE2E8F0).copy(alpha = 0.7f))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            SensorType.MOTION_THERMAL to "👁️ حركة (PIR)",
+                            SensorType.VIBRATION to "⚡ اهتزاز (SW420)",
+                            SensorType.DUAL_MOTION_VIBRATION to "🛡️ نظام مزدوج"
+                        ).forEach { (sensorType, title) ->
+                            val isSelected = selectedTab == sensorType
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isSelected) MithaqTokens.PrimaryBlue else Color.Transparent
+                                    )
+                                    .clickable { selectedTab = sensorType }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    title,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) MithaqTokens.White else MithaqTokens.PrimaryText
+                                )
+                            }
+                        }
+                    }
+
+                    // MODEL OVERVIEW CARD
+                    LiquidGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        customBorderColor = MithaqTokens.PrimaryBlue.copy(alpha = 0.3f),
+                        elevation = 0.dp
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                wiringInfo.sensorModel,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MithaqTokens.PrimaryBlue
+                            )
+                            Text(
+                                wiringInfo.overview,
+                                fontSize = 11.sp,
+                                color = MithaqTokens.PrimaryText,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+
+                    // WIRING TABLE
+                    Text(
+                        "خارطة توصيل الأسلاك مع ESP32 (دقيقة 100%):",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MithaqTokens.PrimaryText
+                    )
+
+                    wiringInfo.pins.forEach { pin ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White)
+                                .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(pin.wireHexColor))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        pin.pinLabel,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MithaqTokens.PrimaryText
+                                    )
+                                    Text(
+                                        pin.espPin,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MithaqTokens.PrimaryBlue
+                                    )
+                                }
+                                Text(
+                                    pin.description,
+                                    fontSize = 10.sp,
+                                    color = MithaqTokens.SecondaryText
+                                )
+                            }
+                        }
+                    }
+
+                    // NOTES
+                    Text(
+                        "تعليمات التوصيل والضبط الفعلي:",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MithaqTokens.PrimaryText
+                    )
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        wiringInfo.notes.forEach { note ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("•", color = MithaqTokens.PrimaryBlue, fontWeight = FontWeight.Bold)
+                                Text(
+                                    note,
+                                    fontSize = 11.sp,
+                                    color = MithaqTokens.PrimaryText,
+                                    lineHeight = 15.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
+                    // ESP32 CODE SNIPPET
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "كود ESP32 البرمجي (جاهز للرفع):",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MithaqTokens.PrimaryText
+                        )
+                        Button(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(wiringInfo.esp32CodeSnippet))
+                                Toast.makeText(context, "تم نسخ كود ESP32 إلى الحافظة بنجاح!", Toast.LENGTH_SHORT).show()
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = MithaqTokens.White)
+                            Spacer(Modifier.width(4.dp))
+                            Text("نسخ الكود", fontSize = 10.sp, color = MithaqTokens.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF0F172A))
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            wiringInfo.esp32CodeSnippet,
+                            fontSize = 10.sp,
+                            color = Color(0xFF38BDF8),
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 14.sp
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MithaqTokens.PrimaryBlue)
+            ) {
+                Text("إغلاق", color = MithaqTokens.White, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
